@@ -8,9 +8,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() => runApp(const RadarApp());
 
 const ungu = Color(0xFF6C2BD9);
+const unguTua = Color(0xFF4C1D95);
 const unguMuda = Color(0xFFEDE7FB);
 const latar = Color(0xFFF4F4F7);
-const layanan = ['GrabBike Hemat','GrabBike Standar','GrabFood','GrabMart','GrabExpress'];
+const hijau = Color(0xFF00AA13);
+
+// folder -> (label pendek, nama lengkap yang kecatat)
+const grupLayanan = {
+  'Bike': [('Hemat', 'GrabBike Hemat'), ('Standar', 'GrabBike Standar')],
+  'Paket': [('Food', 'GrabFood'), ('Mart', 'GrabMart'), ('Express', 'GrabExpress')],
+  // nanti tinggal tambah di Paket: ('Multi', 'GrabMulti'), ('Sameday', 'GrabSameday')
+};
 bool isBike(String s) => s.startsWith('GrabBike');
 
 String rp(int v) {
@@ -38,7 +46,11 @@ class RadarApp extends StatelessWidget {
         theme: ThemeData(
           scaffoldBackgroundColor: latar,
           colorScheme: ColorScheme.fromSeed(seedColor: ungu),
-          fontFamily: 'Roboto',
+        ),
+        // kunci ukuran tulisan biar nggak patah kena font gede HP
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(1.0)),
+          child: child!,
         ),
         home: const Home(),
       );
@@ -52,27 +64,35 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> {
   String service = 'GrabFood';
+  String namaDriver = '';
   final namaC = TextEditingController();
   final argoC = TextEditingController();
 
-  List<dynamic> orders = [];      // riwayat selesai/batal
-  List<dynamic> trips = [];       // trip aktif (bisa gabungan)
-  List<dynamic> titik = [];       // titik standby yang diingat
+  List<dynamic> orders = [];
+  List<dynamic> trips = [];
+  List<dynamic> titik = [];
 
   int target = 200000;
   bool kerja = false;
   bool istirahat = false;
-  int? mulaiKerja;      // epoch ms
-  int istirahatTotal = 0; // detik
+  int? mulaiKerja;
+  int istirahatTotal = 0;
   int? istirahatMulai;
-  int? nungguMulai;     // total nunggu sejak order terakhir
-  int? segmenMulai;     // nunggu di titik ini
+  int? nungguMulai;
+  int? segmenMulai;
   String standbyNama = 'Belum catat titik';
   double? standbyLat, standbyLng;
   bool gpsSibuk = false;
 
   Timer? timer;
   int get nowMs => DateTime.now().millisecondsSinceEpoch;
+  String get grup => isBike(service) ? 'Bike' : 'Paket';
+  String get inisial {
+    final n = namaDriver.trim();
+    if (n.isEmpty) return '?';
+    final kata = n.split(RegExp(r'\s+'));
+    return (kata.first[0] + (kata.length > 1 ? kata[1][0] : '')).toUpperCase();
+  }
 
   @override
   void initState() {
@@ -95,6 +115,7 @@ class _HomeState extends State<Home> {
       trips = d['trips'] ?? [];
       titik = d['titik'] ?? [];
       target = d['target'] ?? 200000;
+      namaDriver = d['namaDriver'] ?? '';
       kerja = d['kerja'] ?? false;
       istirahat = d['istirahat'] ?? false;
       mulaiKerja = d['mulaiKerja'];
@@ -112,6 +133,7 @@ class _HomeState extends State<Home> {
     final p = await SharedPreferences.getInstance();
     await p.setString('radar_v3', jsonEncode({
       'orders': orders, 'trips': trips, 'titik': titik, 'target': target,
+      'namaDriver': namaDriver,
       'kerja': kerja, 'istirahat': istirahat, 'mulaiKerja': mulaiKerja,
       'istirahatTotal': istirahatTotal, 'istirahatMulai': istirahatMulai,
       'nungguMulai': nungguMulai, 'segmenMulai': segmenMulai,
@@ -119,7 +141,6 @@ class _HomeState extends State<Home> {
     }));
   }
 
-  // ---------- hitungan hari ini ----------
   bool hariIni(dynamic o) =>
       (o['tgl'] as String).startsWith(DateTime.now().toIso8601String().substring(0, 10));
   List<dynamic> get orderHariIni =>
@@ -145,7 +166,6 @@ class _HomeState extends State<Home> {
     return (nowMs - segmenMulai!) ~/ 1000;
   }
 
-  // ---------- GPS ----------
   Future<Position?> ambilGps() async {
     try {
       if (!await Geolocator.isLocationServiceEnabled()) return null;
@@ -162,7 +182,7 @@ class _HomeState extends State<Home> {
       final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
       final req = await client.getUrl(Uri.parse(
           'https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lng&zoom=17'));
-      req.headers.set('User-Agent', 'RadarOjol/3.0');
+      req.headers.set('User-Agent', 'RadarOjol/3.1');
       final res = await req.close().timeout(const Duration(seconds: 6));
       final body = await res.transform(utf8.decoder).join();
       final alamat = (jsonDecode(body) as Map)['address'] as Map?;
@@ -180,8 +200,6 @@ class _HomeState extends State<Home> {
     if (!mounted) return;
     setState(() => gpsSibuk = false);
     if (pos == null) { pesan('GPS nggak kebaca bro, cek izin lokasi'); return; }
-
-    // titik lama dalam radius 150 m?
     String? namaDikenal;
     for (final t in titik) {
       final jarak = Geolocator.distanceBetween(
@@ -190,7 +208,6 @@ class _HomeState extends State<Home> {
     }
     final awal = namaDikenal ?? await namaJalan(pos.latitude, pos.longitude) ?? 'Titik standby';
     if (!mounted) return;
-
     final c = TextEditingController(text: awal);
     final nama = await showDialog<String>(
       context: context,
@@ -210,7 +227,7 @@ class _HomeState extends State<Home> {
       standbyNama = nama;
       standbyLat = pos.latitude;
       standbyLng = pos.longitude;
-      segmenMulai = nowMs; // segmen titik baru mulai, total nunggu tetap jalan
+      segmenMulai = nowMs;
       nungguMulai ??= nowMs;
       titik.removeWhere((t) => Geolocator.distanceBetween(pos.latitude, pos.longitude,
               (t['lat'] as num).toDouble(), (t['lng'] as num).toDouble()) <= 150);
@@ -222,7 +239,26 @@ class _HomeState extends State<Home> {
   void pesan(String s) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
-  // ---------- kerja / istirahat ----------
+  Future<void> editNama() async {
+    final c = TextEditingController(text: namaDriver);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Profil driver'),
+        content: TextField(controller: c, autofocus: true, textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(
+                labelText: 'Nama driver', hintText: 'Nama yang dipakai di aplikasi driver',
+                border: OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
+          FilledButton(onPressed: () => Navigator.pop(context, c.text.trim()),
+              child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (v != null) { setState(() => namaDriver = v); simpan(); }
+  }
+
   void toggleKerja() {
     setState(() {
       if (!kerja) {
@@ -251,7 +287,6 @@ class _HomeState extends State<Home> {
     simpan();
   }
 
-  // ---------- trip ----------
   void masukTrip() {
     final argo = int.tryParse(argoC.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
     if (argo <= 0) { pesan('Argo diisi dulu bro'); return; }
@@ -329,50 +364,165 @@ class _HomeState extends State<Home> {
   Widget kartu(Widget child, {EdgeInsets? pad}) => Container(
         width: double.infinity,
         padding: pad ?? const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05),
+              blurRadius: 14, offset: const Offset(0, 4))],
+        ),
         child: child,
       );
 
+  Widget ikonKotak(IconData ikon, Color warna, Color latarIkon) => Container(
+        width: 34, height: 34,
+        decoration: BoxDecoration(color: latarIkon, borderRadius: BorderRadius.circular(11)),
+        child: Icon(ikon, color: warna, size: 19),
+      );
+
+  Widget tombolGrup(String nama, IconData ikon, VoidCallback refresh) {
+    final aktif = grup == nama;
+    return Expanded(child: GestureDetector(
+      onTap: () {
+        setState(() {
+          if (nama == 'Bike' && !isBike(service)) service = 'GrabBike Hemat';
+          if (nama == 'Paket' && isBike(service)) service = 'GrabFood';
+        });
+        refresh();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        height: 44,
+        decoration: BoxDecoration(
+          gradient: aktif ? const LinearGradient(colors: [ungu, unguTua]) : null,
+          color: aktif ? null : const Color(0xFFF0F0F4),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: aktif
+              ? [BoxShadow(color: ungu.withOpacity(0.35), blurRadius: 10, offset: const Offset(0, 4))]
+              : [],
+        ),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(ikon, size: 19, color: aktif ? Colors.white : Colors.black54),
+          const SizedBox(width: 7),
+          Text(nama, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800,
+              color: aktif ? Colors.white : Colors.black54)),
+        ]),
+      ),
+    ));
+  }
+
+  Widget pilihanLayanan(VoidCallback refresh) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: SlideTransition(
+          position: Tween(begin: const Offset(0, 0.12), end: Offset.zero).animate(anim),
+          child: child),
+      ),
+      child: Row(
+        key: ValueKey(grup),
+        children: [
+          for (final (label, penuh) in grupLayanan[grup]!) ...[
+            Expanded(child: GestureDetector(
+              onTap: () { setState(() => service = penuh); refresh(); },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                height: 40,
+                decoration: BoxDecoration(
+                  color: service == penuh ? unguMuda : Colors.white,
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(
+                      color: service == penuh ? ungu : const Color(0xFFE2E2EA),
+                      width: service == penuh ? 1.6 : 1),
+                ),
+                child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Container(width: 19, height: 19,
+                      decoration: const BoxDecoration(color: hijau, shape: BoxShape.circle),
+                      child: const Center(child: Text('G',
+                          style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900)))),
+                  const SizedBox(width: 5),
+                  Text(label, maxLines: 1, softWrap: false,
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700,
+                          color: service == penuh ? unguTua : Colors.black87)),
+                  if (service == penuh) ...[
+                    const SizedBox(width: 4),
+                    const Icon(Icons.check_circle, size: 15, color: ungu),
+                  ],
+                ]),
+              ),
+            )),
+            if (label != grupLayanan[grup]!.last.$1) const SizedBox(width: 7),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget formOrderan(VoidCallback refresh) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Orderan baru', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 8),
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        for (final s in layanan)
-          ChoiceChip(
-            label: Text(s, style: const TextStyle(fontSize: 12.5)),
-            selected: service == s,
-            selectedColor: unguMuda,
-            showCheckmark: true,
-            visualDensity: VisualDensity.compact,
-            onSelected: (_) { setState(() => service = s); refresh(); },
-          ),
+      Row(children: [
+        ikonKotak(Icons.bolt, ungu, unguMuda),
+        const SizedBox(width: 8),
+        const Text('Orderan baru', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+        const Spacer(),
+        Text(service, style: const TextStyle(color: Colors.black45, fontSize: 12)),
+      ]),
+      const SizedBox(height: 10),
+      Row(children: [
+        tombolGrup('Bike', Icons.two_wheeler, refresh),
+        const SizedBox(width: 8),
+        tombolGrup('Paket', Icons.inventory_2_outlined, refresh),
       ]),
       const SizedBox(height: 8),
+      pilihanLayanan(refresh),
+      const SizedBox(height: 10),
       Row(children: [
         if (!isBike(service)) ...[
           Expanded(flex: 3, child: TextField(
             controller: namaC,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Nama toko / nama resto', isDense: true,
-              border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)))),
+              prefixIcon: const Icon(Icons.storefront_outlined, size: 19),
+              filled: true, fillColor: const Color(0xFFF7F7FA),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+                  borderSide: const BorderSide(color: Color(0xFFE2E2EA))),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+                  borderSide: const BorderSide(color: Color(0xFFE2E2EA))),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+                  borderSide: const BorderSide(color: ungu, width: 1.6)),
+            ),
           )),
           const SizedBox(width: 8),
         ],
         Expanded(flex: 2, child: TextField(
           controller: argoC, keyboardType: TextInputType.number,
-          decoration: const InputDecoration(
-            labelText: 'Argo diterima', prefixText: 'Rp ', isDense: true,
-            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(12)))),
+          decoration: InputDecoration(
+            labelText: 'Argo', prefixText: 'Rp ', isDense: true,
+            filled: true, fillColor: const Color(0xFFF7F7FA),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+                borderSide: const BorderSide(color: Color(0xFFE2E2EA))),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+                borderSide: const BorderSide(color: Color(0xFFE2E2EA))),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13),
+                borderSide: const BorderSide(color: ungu, width: 1.6)),
+          ),
         )),
       ]),
       const SizedBox(height: 10),
-      SizedBox(width: double.infinity, height: 46, child: FilledButton(
-        style: FilledButton.styleFrom(backgroundColor: ungu,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(23))),
-        onPressed: () { masukTrip(); refresh(); },
-        child: const Text('+ MASUKKAN KE TRIP',
-            style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.5)),
+      SizedBox(width: double.infinity, height: 48, child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [ungu, unguTua]),
+          borderRadius: BorderRadius.circular(24),
+          boxShadow: [BoxShadow(color: ungu.withOpacity(0.35), blurRadius: 12, offset: const Offset(0, 5))],
+        ),
+        child: FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: Colors.transparent,
+              shadowColor: Colors.transparent,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24))),
+          onPressed: () { masukTrip(); refresh(); },
+          child: const Text('+ MASUKKAN KE TRIP',
+              style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 0.5, fontSize: 14)),
+        ),
       )),
     ]);
   }
@@ -380,6 +530,8 @@ class _HomeState extends State<Home> {
   Widget kartuTrip() {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
+        ikonKotak(Icons.route_outlined, ungu, unguMuda),
+        const SizedBox(width: 8),
         const Text('Trip aktif', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
         const Spacer(),
         TextButton.icon(
@@ -389,7 +541,7 @@ class _HomeState extends State<Home> {
               title: const Text('Order gabungan'),
               content: SingleChildScrollView(child: formOrderan(() {
                 setD(() {});
-                if (trips.isNotEmpty && argoC.text.isEmpty) Navigator.pop(ctx);
+                if (argoC.text.isEmpty) Navigator.pop(ctx);
               })),
             )),
           ),
@@ -397,6 +549,7 @@ class _HomeState extends State<Home> {
           label: const Text('Gabungan'),
         ),
       ]),
+      const SizedBox(height: 6),
       Expanded(child: ListView.separated(
         itemCount: trips.length,
         separatorBuilder: (_, __) => const SizedBox(height: 8),
@@ -404,15 +557,22 @@ class _HomeState extends State<Home> {
           final t = trips[i];
           final sejak = (nowMs - (t['sejak'] as int)) ~/ 1000;
           return Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(color: latar, borderRadius: BorderRadius.circular(14)),
+            padding: const EdgeInsets.all(11),
+            decoration: BoxDecoration(color: const Color(0xFFF7F7FA),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: const Color(0xFFECECF2))),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
+                Container(width: 22, height: 22,
+                    decoration: const BoxDecoration(color: hijau, shape: BoxShape.circle),
+                    child: const Center(child: Text('G',
+                        style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w900)))),
+                const SizedBox(width: 7),
                 Expanded(child: Text(
                   '${t['service']}${(t['nama'] as String).isEmpty ? '' : ' · ${t['nama']}'}',
                   style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
                   overflow: TextOverflow.ellipsis)),
-                Text(rp(t['argo'] as int), style: const TextStyle(fontWeight: FontWeight.w800)),
+                Text(rp(t['argo'] as int), style: const TextStyle(fontWeight: FontWeight.w900)),
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.close, size: 18, color: Colors.red),
@@ -422,18 +582,28 @@ class _HomeState extends State<Home> {
               ]),
               Row(children: [
                 for (int s = 0; s < 3; s++) ...[
-                  Icon(s == 0 ? Icons.two_wheeler : s == 1 ? Icons.schedule : Icons.inventory_2_outlined,
-                      size: 16, color: s <= (t['status'] as int) ? ungu : Colors.grey),
-                  const SizedBox(width: 3),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 250),
+                    width: 30, height: 30,
+                    decoration: BoxDecoration(shape: BoxShape.circle,
+                        color: s <= (t['status'] as int) ? ungu : Colors.white,
+                        border: Border.all(color: s <= (t['status'] as int) ? ungu : const Color(0xFFD8D8E2))),
+                    child: Icon(
+                        s == 0 ? Icons.two_wheeler : s == 1 ? Icons.schedule : Icons.inventory_2_outlined,
+                        size: 16, color: s <= (t['status'] as int) ? Colors.white : Colors.grey),
+                  ),
+                  const SizedBox(width: 4),
                   Text(['Pickup', 'Nunggu', 'Antar'][s],
                       style: TextStyle(fontSize: 11.5,
                           fontWeight: s == t['status'] ? FontWeight.w800 : FontWeight.normal,
                           color: s <= (t['status'] as int) ? ungu : Colors.grey)),
-                  if (s < 2) const Expanded(child: Divider(indent: 6, endIndent: 6)),
+                  if (s < 2) const Expanded(child: Divider(indent: 6, endIndent: 6, thickness: 1.4)),
                 ],
               ]),
-              const SizedBox(height: 6),
+              const SizedBox(height: 7),
               Row(children: [
+                const Icon(Icons.timer_outlined, size: 15, color: Colors.black45),
+                const SizedBox(width: 4),
                 Text('${labelStatus(t)} · ${dur(sejak)}',
                     style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
                 const Spacer(),
@@ -472,6 +642,37 @@ class _HomeState extends State<Home> {
     if (v != null && v > 0) { setState(() => target = v); simpan(); }
   }
 
+  Widget tombolKecil({
+    required VoidCallback? onTap, required IconData ikon, required String label,
+    Color? latarBtn, Color? warnaTeks, bool gradasi = false,
+  }) {
+    final isi = Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+      Icon(ikon, size: 16, color: warnaTeks ?? unguTua),
+      const SizedBox(width: 5),
+      Text(label, maxLines: 1, softWrap: false,
+          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700,
+              color: warnaTeks ?? unguTua)),
+    ]);
+    return Expanded(child: GestureDetector(
+      onTap: onTap,
+      child: Opacity(
+        opacity: onTap == null ? 0.45 : 1,
+        child: Container(
+          height: 40,
+          decoration: BoxDecoration(
+            gradient: gradasi ? const LinearGradient(colors: [ungu, unguTua]) : null,
+            color: gradasi ? null : (latarBtn ?? const Color(0xFFF0F0F4)),
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: gradasi
+                ? [BoxShadow(color: ungu.withOpacity(0.35), blurRadius: 10, offset: const Offset(0, 4))]
+                : [],
+          ),
+          child: isi,
+        ),
+      ),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
     final persen = target == 0 ? 0.0 : (duitHariIni / target).clamp(0.0, 1.0);
@@ -482,56 +683,105 @@ class _HomeState extends State<Home> {
           padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
           child: Column(children: [
             // header
-            Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              const Text('Radar', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900)),
-              const Text('Ojol', style: TextStyle(fontSize: 27, fontWeight: FontWeight.w900, color: ungu)),
-              const SizedBox(width: 8),
-              const Padding(padding: EdgeInsets.only(bottom: 4),
-                  child: Text('Rekap Orderan', style: TextStyle(color: Colors.black45, fontSize: 13))),
+            Row(children: [
+              Container(
+                width: 42, height: 42,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(colors: [ungu, unguTua],
+                      begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  shape: BoxShape.circle,
+                  boxShadow: [BoxShadow(color: ungu.withOpacity(0.4), blurRadius: 10, offset: const Offset(0, 4))],
+                ),
+                child: const Icon(Icons.radar, color: Colors.white, size: 24),
+              ),
+              const SizedBox(width: 9),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: const [
+                  Text('Radar', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, height: 1)),
+                  Text('Ojol', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: ungu, height: 1)),
+                ]),
+                Text(namaDriver.trim().isEmpty ? 'Rekap Orderan' : 'Halo, $namaDriver',
+                    style: const TextStyle(color: Colors.black45, fontSize: 12)),
+              ]),
+              const Spacer(),
+              GestureDetector(
+                onTap: editNama,
+                child: Container(
+                  width: 42, height: 42,
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(colors: [Color(0xFF8B5CF6), unguTua],
+                        begin: Alignment.topLeft, end: Alignment.bottomRight),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                    boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.12),
+                        blurRadius: 8, offset: const Offset(0, 3))],
+                  ),
+                  child: Center(child: Text(inisial,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15))),
+                ),
+              ),
             ]),
-            const SizedBox(height: 8),
+            const SizedBox(height: 9),
             // ringkasan
             kartu(Row(children: [
+              ikonKotak(Icons.account_balance_wallet_outlined, ungu, unguMuda),
+              const SizedBox(width: 9),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 const Text('Hari ini', style: TextStyle(color: Colors.black45, fontSize: 12)),
                 Text(rp(duitHariIni), style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900)),
               ])),
               Column(children: [
-                Text('${orderHariIni.length}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
-                const Text('orderan', style: TextStyle(color: Colors.black45, fontSize: 11.5)),
+                Row(children: [
+                  const Icon(Icons.receipt_long_outlined, size: 15, color: Colors.black45),
+                  const SizedBox(width: 3),
+                  Text('${orderHariIni.length}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                ]),
+                const Text('orderan', style: TextStyle(color: Colors.black45, fontSize: 11)),
               ]),
-              const SizedBox(width: 18),
+              const SizedBox(width: 16),
               Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text(rp(rpPerJam), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: ungu)),
-                const Text('per jam', style: TextStyle(color: Colors.black45, fontSize: 11.5)),
+                Row(children: [
+                  const Icon(Icons.schedule, size: 15, color: ungu),
+                  const SizedBox(width: 3),
+                  Text(rp(rpPerJam), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: ungu)),
+                ]),
+                const Text('per jam', style: TextStyle(color: Colors.black45, fontSize: 11)),
               ]),
             ])),
             const SizedBox(height: 8),
             // target
             GestureDetector(
               onTap: editTarget,
-              child: kartu(Column(children: [
-                Row(children: [
-                  const Text('Target harian', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                  const SizedBox(width: 6),
-                  Text(rp(target), style: const TextStyle(color: Colors.black45, fontSize: 12)),
-                  const Spacer(),
-                  Text(kurang > 0 ? 'Kurang ${rp(kurang)}' : 'Target tembus 🎉',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
-                          color: kurang > 0 ? Colors.deepOrange : Colors.green)),
-                  const SizedBox(width: 6),
-                  Text('${(persen * 100).round()}%',
-                      style: const TextStyle(fontWeight: FontWeight.w900, color: ungu)),
-                ]),
-                const SizedBox(height: 6),
-                TweenAnimationBuilder<double>(
-                  tween: Tween(end: persen),
-                  duration: const Duration(milliseconds: 450),
-                  builder: (_, v, __) => ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(value: v, minHeight: 8,
-                        backgroundColor: unguMuda, color: ungu),
+              child: kartu(Row(children: [
+                ikonKotak(Icons.gps_fixed, ungu, unguMuda),
+                const SizedBox(width: 9),
+                Expanded(child: Column(children: [
+                  Row(children: [
+                    const Text('Target harian', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                    const SizedBox(width: 6),
+                    Text(rp(target), style: const TextStyle(color: Colors.black45, fontSize: 12)),
+                    const Spacer(),
+                    Text(kurang > 0 ? 'Kurang ${rp(kurang)}' : 'Target tembus 🎉',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700,
+                            color: kurang > 0 ? Colors.deepOrange : Colors.green)),
+                  ]),
+                  const SizedBox(height: 6),
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(end: persen),
+                    duration: const Duration(milliseconds: 500),
+                    builder: (_, v, __) => ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(value: v, minHeight: 8,
+                          backgroundColor: unguMuda, color: ungu),
+                    ),
                   ),
+                ])),
+                const SizedBox(width: 9),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(color: unguMuda, borderRadius: BorderRadius.circular(10)),
+                  child: Text('${(persen * 100).round()}%',
+                      style: const TextStyle(fontWeight: FontWeight.w900, color: ungu, fontSize: 13)),
                 ),
               ])),
             ),
@@ -540,14 +790,17 @@ class _HomeState extends State<Home> {
             kartu(Column(children: [
               Row(children: [
                 AnimatedScale(
-                  scale: (DateTime.now().second.isEven && kerja && !istirahat && trips.isEmpty) ? 1.25 : 1.0,
+                  scale: (DateTime.now().second.isEven && kerja && !istirahat && trips.isEmpty) ? 1.3 : 1.0,
                   duration: const Duration(milliseconds: 450),
-                  child: Container(width: 11, height: 11,
+                  child: Container(width: 12, height: 12,
                       decoration: BoxDecoration(shape: BoxShape.circle,
                           color: !kerja ? Colors.grey : istirahat ? Colors.blueGrey
-                              : trips.isNotEmpty ? Colors.green : Colors.orange)),
+                              : trips.isNotEmpty ? Colors.green : Colors.orange,
+                          boxShadow: [BoxShadow(
+                              color: (trips.isNotEmpty ? Colors.green : Colors.orange).withOpacity(0.5),
+                              blurRadius: 8, spreadRadius: 2)])),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 9),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(
                     !kerja ? 'Belum mulai kerja'
@@ -562,40 +815,38 @@ class _HomeState extends State<Home> {
                         : 'Kerja ${dur(detikKerja)} hari ini',
                     style: const TextStyle(color: Colors.black45, fontSize: 11.5)),
                 ])),
-                Text(dur(detikNunggu),
-                    style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+                Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Text(dur(detikNunggu),
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, height: 1)),
+                  const Text('nunggu orderan', style: TextStyle(color: Colors.black45, fontSize: 10.5)),
+                ]),
               ]),
-              const SizedBox(height: 8),
+              const SizedBox(height: 9),
               Row(children: [
-                Expanded(child: OutlinedButton.icon(
-                  onPressed: gpsSibuk ? null : catatStandby,
-                  icon: gpsSibuk
-                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.my_location, size: 16),
-                  label: const Text('Standby di sini', style: TextStyle(fontSize: 12.5)),
-                )),
-                const SizedBox(width: 6),
-                Expanded(child: OutlinedButton.icon(
-                  onPressed: kerja ? toggleIstirahat : null,
-                  icon: Icon(istirahat ? Icons.play_arrow : Icons.coffee, size: 16),
-                  label: Text(istirahat ? 'Lanjut' : 'Istirahat', style: const TextStyle(fontSize: 12.5)),
-                )),
-                const SizedBox(width: 6),
-                Expanded(child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: kerja ? const Color(0xFFFCE8E9) : ungu,
-                      foregroundColor: kerja ? Colors.red : Colors.white),
-                  onPressed: toggleKerja,
-                  icon: Icon(kerja ? Icons.power_settings_new : Icons.play_arrow, size: 16),
-                  label: Text(kerja ? 'Selesai' : 'Mulai kerja', style: const TextStyle(fontSize: 12.5)),
-                )),
+                tombolKecil(
+                  onTap: gpsSibuk ? null : catatStandby,
+                  ikon: Icons.my_location, label: gpsSibuk ? 'GPS...' : 'Standby'),
+                const SizedBox(width: 7),
+                tombolKecil(
+                  onTap: kerja ? toggleIstirahat : null,
+                  ikon: istirahat ? Icons.play_arrow : Icons.coffee_outlined,
+                  label: istirahat ? 'Lanjut' : 'Istirahat'),
+                const SizedBox(width: 7),
+                tombolKecil(
+                  onTap: toggleKerja,
+                  ikon: kerja ? Icons.power_settings_new : Icons.play_arrow,
+                  label: kerja ? 'Selesai' : 'Mulai',
+                  gradasi: !kerja,
+                  latarBtn: const Color(0xFFFCE8E9),
+                  warnaTeks: kerja ? Colors.red : Colors.white),
               ]),
             ])),
             const SizedBox(height: 8),
-            // orderan / trip, gantian tempat
+            // orderan / trip
             Expanded(child: kartu(
               AnimatedSwitcher(
-                duration: const Duration(milliseconds: 280),
+                duration: const Duration(milliseconds: 300),
+                transitionBuilder: (child, anim) => FadeTransition(opacity: anim, child: child),
                 child: trips.isEmpty
                     ? SingleChildScrollView(key: const ValueKey('form'), child: formOrderan(() {}))
                     : KeyedSubtree(key: const ValueKey('trip'), child: kartuTrip()),
@@ -608,7 +859,7 @@ class _HomeState extends State<Home> {
                   MaterialPageRoute(builder: (_) => HalamanKm(orders: orders))),
               child: Row(children: [
                 Expanded(child: kartu(Row(children: [
-                  const Icon(Icons.route, color: ungu, size: 20),
+                  ikonKotak(Icons.route, ungu, unguMuda),
                   const SizedBox(width: 8),
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(kmFmt(kmHariIni), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
@@ -617,7 +868,7 @@ class _HomeState extends State<Home> {
                 ]))),
                 const SizedBox(width: 8),
                 Expanded(child: kartu(Row(children: [
-                  const Icon(Icons.add_road, color: Colors.deepOrange, size: 20),
+                  ikonKotak(Icons.add_road, Colors.deepOrange, const Color(0xFFFFEDE3)),
                   const SizedBox(width: 8),
                   Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(kmFmt(kosongHariIni), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
@@ -627,19 +878,19 @@ class _HomeState extends State<Home> {
               ]),
             ),
             const SizedBox(height: 8),
-            // riwayat sebaris
+            // riwayat
             GestureDetector(
               onTap: () => Navigator.push(context, MaterialPageRoute(
                   builder: (_) => HalamanRiwayat(orders: orders, onUbah: simpan))),
               child: kartu(Row(children: [
-                const Icon(Icons.history, size: 19),
-                const SizedBox(width: 8),
+                ikonKotak(Icons.history, unguTua, unguMuda),
+                const SizedBox(width: 9),
                 const Text('Riwayat hari ini', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
                 const Spacer(),
                 Text('${orders.where(hariIni).length} catatan',
                     style: const TextStyle(color: Colors.black45, fontSize: 12)),
                 const Icon(Icons.chevron_right, color: Colors.black38),
-              ]), pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 11)),
+              ]), pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 9)),
             ),
           ]),
         ),
@@ -683,8 +934,15 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 8),
                     padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+                    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
+                        boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04),
+                            blurRadius: 10, offset: const Offset(0, 3))]),
                     child: Row(children: [
+                      Container(width: 34, height: 34,
+                          decoration: BoxDecoration(color: hijau, borderRadius: BorderRadius.circular(10)),
+                          child: const Center(child: Text('G',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)))),
+                      const SizedBox(width: 10),
                       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('${o['service']}${(o['nama'] as String).isEmpty ? '' : ' · ${o['nama']}'}',
                             style: const TextStyle(fontWeight: FontWeight.w800)),
@@ -734,7 +992,9 @@ class HalamanKm extends StatelessWidget {
           Container(
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(18)),
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(20),
+                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.05),
+                    blurRadius: 14, offset: const Offset(0, 4))]),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(judul, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
               const SizedBox(height: 6),

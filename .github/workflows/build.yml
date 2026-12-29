@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main ]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,9 +24,41 @@ jobs:
           channel: stable
 
       - name: Bikin project Flutter
-        run: flutter create --org com.radarojol --project-name radar_ojol .
-      - name: Izin lokasi
-        run: sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+        run: |
+          flutter create --org com.radarojol --project-name radar_ojol /tmp/radar_app
+          cp -rn /tmp/radar_app/. .
+
+      - name: Izin lokasi dan kunci tetap
+        run: |
+          sed -i 's#<application#<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>\n    <application#' android/app/src/main/AndroidManifest.xml
+          if [ ! -f radar.keystore ]; then
+            keytool -genkeypair -v -keystore radar.keystore -alias radar -keyalg RSA -keysize 2048 -validity 10000 -storepass radarojol123 -keypass radarojol123 -dname "CN=RadarOjol, OU=Driver, O=RadarOjol, L=Tangerang, ST=Banten, C=ID"
+            git config user.name "RadarOjol Bot"
+            git config user.email "bot@radarojol.local"
+            git add radar.keystore
+            git commit -m "Simpan kunci tanda tangan tetap"
+            git push
+          fi
+          cp radar.keystore android/app/radar.keystore
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('android/app/build.gradle.kts')
+          s = p.read_text()
+          blok = '''    signingConfigs {
+                  create("release") {
+                      keyAlias = "radar"
+                      keyPassword = "radarojol123"
+                      storeFile = file("radar.keystore")
+                      storePassword = "radarojol123"
+                  }
+              }
+          '''
+          if 'signingConfigs' not in s:
+              s = s.replace('    buildTypes {', blok + '    buildTypes {', 1)
+          s = s.replace('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")')
+          p.write_text(s)
+          PY
+
       - name: Rakit APK
         run: flutter build apk --release
 

@@ -37,7 +37,7 @@ jobs:
             git config user.email "bot@radarojol.local"
             git add radar.keystore
             git commit -m "Simpan kunci tanda tangan tetap"
-            git push
+           git push origin HEAD:main 
           fi
           cp radar.keystore android/app/radar.keystore
           python3 - <<'PY'

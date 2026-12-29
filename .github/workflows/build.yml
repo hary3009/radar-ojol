@@ -60,8 +60,10 @@ jobs:
           print("kunci beres")
           PY
 
-      - name: Rakit APK
-        run: flutter build apk --release
+       - name: Rakit APK
+         run: |
+          flutter pub add geolocator shared_preferences
+          flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

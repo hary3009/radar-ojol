@@ -59,6 +59,7 @@ jobs:
           p.write_text(s)
           print("kunci beres")
           PY
+
       - name: Daftarin tombol melayang dan baca layar
         run: |
           python3 - <<'PY'
@@ -89,6 +90,38 @@ jobs:
           p.write_text(s)
           print('layanan kedaftar')
           PY
+
+      - name: Tanam jembatan auto-isi
+        run: |
+          mkdir -p android/app/src/main/kotlin/com/radarojol/radar_ojol
+          cat > android/app/src/main/kotlin/com/radarojol/radar_ojol/MainActivity.kt <<'KT'
+          package com.radarojol.radar_ojol
+
+          import android.content.Context
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity : FlutterActivity() {
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "radar_ojol/reader")
+                      .setMethodCallHandler { call, result ->
+                          val prefs = getSharedPreferences("radar_ojol", Context.MODE_PRIVATE)
+                          when (call.method) {
+                              "getLastOrder" -> result.success(prefs.getString("last_order", null))
+                              "clearLastOrder" -> {
+                                  prefs.edit().remove("last_order").apply()
+                                  result.success(true)
+                              }
+                              else -> result.notImplemented()
+                          }
+                      }
+              }
+          }
+          KT
+          echo "jembatan ketanam"
+
       - name: Rakit APK
         run: |
           flutter pub add geolocator shared_preferences

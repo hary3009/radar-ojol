@@ -1239,7 +1239,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               child: kartu(Row(children: [
                 ikonKotak(Icons.history, unguTua, unguMuda),
                 const SizedBox(width: 9),
-                const Expanded(child: Text('Riwayat hari ini', maxLines: 1,
+                const Expanded(child: Text('Riwayat', maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))),
                 Text('${orders.where(hariIni).length} catatan',
@@ -1262,14 +1262,58 @@ class HalamanRiwayat extends StatefulWidget {
   State<HalamanRiwayat> createState() => _HalamanRiwayatState();
 }
 class _HalamanRiwayatState extends State<HalamanRiwayat> {
+  DateTime tanggal = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+
+  String labelTanggal(DateTime d) {
+    const hari = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+    const bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    final skrg = DateTime.now();
+    final hariIni = DateTime(skrg.year, skrg.month, skrg.day);
+    final selisih = hariIni.difference(d).inDays;
+    final dasar = '${hari[d.weekday - 1]}, ${d.day} ${bulan[d.month - 1]} ${d.year}';
+    if (selisih == 0) return 'Hari ini · $dasar';
+    if (selisih == 1) return 'Kemarin · $dasar';
+    return dasar;
+  }
+
   @override
   Widget build(BuildContext context) {
     final daftar = widget.orders
-        .where((o) => (o['tgl'] as String).startsWith(tglStr(DateTime.now())))
+        .where((o) => (o['tgl'] as String).startsWith(tglStr(tanggal)))
         .toList().reversed.toList();
+    final selesai = daftar.where((o) => o['status'] == 'selesai').toList();
+    final total = selesai.fold<int>(0, (a, o) => a + (o['argo'] as int));
+    final jmlOrderan = selesai.fold<int>(0, (a, o) => a + (((o['jumlah'] as int?) ?? 1)));
+    final skrg = DateTime.now();
+    final hariIni = DateTime(skrg.year, skrg.month, skrg.day);
+    final bisaMaju = tanggal.isBefore(hariIni);
     return Scaffold(
-      appBar: AppBar(title: const Text('Riwayat hari ini'), backgroundColor: latar),
-      body: daftar.isEmpty
+      appBar: AppBar(title: const Text('Riwayat'), backgroundColor: latar),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 2),
+          child: Row(children: [
+            IconButton(
+              icon: const Icon(Icons.chevron_left, size: 30),
+              onPressed: () => setState(() => tanggal = tanggal.subtract(const Duration(days: 1))),
+            ),
+            Expanded(child: Column(children: [
+              Text(labelTanggal(tanggal), textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+              Text('${rp(total)} · $jmlOrderan orderan · ${daftar.length} catatan',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: ungu, fontWeight: FontWeight.w800, fontSize: 13)),
+            ])),
+            IconButton(
+              icon: Icon(Icons.chevron_right, size: 30,
+                  color: bisaMaju ? null : Colors.black26),
+              onPressed: bisaMaju
+                  ? () => setState(() => tanggal = tanggal.add(const Duration(days: 1)))
+                  : null,
+            ),
+          ]),
+        ),
+        Expanded(child: daftar.isEmpty
           ? const Center(child: Text('Belum ada orderan kecatat bro'))
           : ListView.builder(
               padding: const EdgeInsets.all(14),
@@ -1320,7 +1364,8 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
                   ),
                 );
               },
-            ),
+            )),
+      ]),
     );
   }
 }
@@ -1431,3 +1476,5 @@ class HalamanRekap extends StatelessWidget {
     );
   }
 }
+
+16

@@ -56,6 +56,12 @@ jobs:
           if 'create("release")' not in s:
               s = s.replace('    buildTypes {', blok + '    buildTypes {', 1)
           s = s.replace('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")')
+          if 'isMinifyEnabled = false' not in s:
+              s = s.replace(
+                  'signingConfig = signingConfigs.getByName("release")',
+                  'signingConfig = signingConfigs.getByName("release")\n            isMinifyEnabled = false\n            isShrinkResources = false',
+                  1,
+              )
           p.write_text(s)
           print("kunci beres")
           PY

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -65,11 +66,13 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
-class _HomeState extends State<Home> {
+class _HomeState extends State<Home> with WidgetsBindingObserver {
   String service = 'GrabFood';
   String namaDriver = '';
   int ambilJml = 1;
   int antarJml = 1;
+  double? kmKebaca;
+  String bayarKebaca = '';
   final namaC = TextEditingController();
   final nama2C = TextEditingController();
   final argoC = TextEditingController();
@@ -103,14 +106,87 @@ class _HomeState extends State<Home> {
   @override
   void initState() {
     super.initState();
-    muat();
+    WidgetsBinding.instance.addObserver(this);
+    muat().then((_) => cekOrderKebaca());
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       cekTengahMalam();
       if (mounted) setState(() {});
     });
   }
   @override
-  void dispose() { timer?.cancel(); super.dispose(); }
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) cekOrderKebaca();
+  }
+
+  // Batch 4.1: ambil orderan terakhir yang kebaca dari layar Grab, isi form otomatis
+  Future<void> cekOrderKebaca() async {
+    try {
+      const kanal = MethodChannel('radar_ojol/reader');
+      final mentah = await kanal.invokeMethod<String>('getLastOrder');
+      if (mentah == null || mentah.isEmpty) return;
+      await kanal.invokeMethod('clearLastOrder');
+      final d = jsonDecode(mentah) as Map<String, dynamic>;
+      String ambilTeks(List<String> kunci) {
+        for (final k in kunci) {
+          final v = d[k];
+          if (v != null && v.toString().trim().isNotEmpty) return v.toString().trim();
+        }
+        return '';
+      }
+      int ambilAngka(List<String> kunci) {
+        for (final k in kunci) {
+          final v = d[k];
+          if (v is num) return v.toInt();
+          if (v != null) {
+            final n = int.tryParse(v.toString().replaceAll(RegExp(r'[^0-9]'), ''));
+            if (n != null) return n;
+          }
+        }
+        return 0;
+      }
+      final layananMentah = ambilTeks(['service', 'layanan', 'jenis']).toLowerCase();
+      String? layanan;
+      if (layananMentah.contains('hemat')) {
+        layanan = 'GrabBike Hemat';
+      } else if (layananMentah.contains('standard') || layananMentah.contains('standar') || layananMentah.contains('bike')) {
+        layanan = 'GrabBike Standar';
+      } else if (layananMentah.contains('food')) {
+        layanan = 'GrabFood';
+      } else if (layananMentah.contains('mart')) {
+        layanan = 'GrabMart';
+      } else if (layananMentah.contains('express') || layananMentah.contains('instant')) {
+        layanan = 'GrabExpress';
+      }
+      final argo = ambilAngka(['argo', 'pendapatan', 'income', 'harga', 'fare']);
+      final nama = ambilTeks(['nama', 'resto', 'toko', 'pickup', 'ambilNama']);
+      final nama2 = ambilTeks(['nama2', 'resto2', 'toko2']);
+      final ambil = ambilAngka(['ambil', 'pickupJml']);
+      final antar = ambilAngka(['antar', 'dropoffJml', 'tujuanJml']);
+      final kmMentah = d['km'] ?? d['jarak'];
+      final km = kmMentah is num
+          ? kmMentah.toDouble()
+          : double.tryParse((kmMentah ?? '').toString().replaceAll(',', '.'));
+      if (!mounted) return;
+      setState(() {
+        if (layanan != null) service = layanan;
+        if (argo > 0) argoC.text = argo.toString();
+        if (nama.isNotEmpty) namaC.text = nama;
+        if (nama2.isNotEmpty) nama2C.text = nama2;
+        if (ambil >= 1 && ambil <= 3) ambilJml = ambil;
+        if (antar >= 1 && antar <= 3) antarJml = antar;
+        kmKebaca = km;
+        bayarKebaca = ambilTeks(['bayar', 'pembayaran', 'payment']);
+      });
+      pesan('Orderan kebaca bro, form udah keisi. Cek dulu, terus masukin ke trip');
+    } catch (_) {}
+  }
 
   // Batch 1: timer kerja reset sendiri kalau udah ganti hari
   void cekTengahMalam() {
@@ -226,7 +302,6 @@ class _HomeState extends State<Home> {
     return null;
   }
 
-  // Batch 1: standby otomatis dari posisi sekarang
   Future<void> standbyOtomatis(Position pos) async {
     final dikenal = titikDikenal(pos.latitude, pos.longitude);
     final nama = dikenal ?? await namaJalan(pos.latitude, pos.longitude) ?? 'Titik standby';
@@ -336,7 +411,6 @@ class _HomeState extends State<Home> {
     simpan();
   }
 
-  // Batch 1: trip gabungan, ambil berapa antar berapa, argo satu harga total
   void masukTrip() {
     final argo = int.tryParse(argoC.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
     if (argo <= 0) { pesan('Argo diisi dulu bro'); return; }
@@ -349,6 +423,8 @@ class _HomeState extends State<Home> {
         'nama': nama1.isEmpty ? '-' : nama1,
         'nama2': nama2,
         'argo': argo,
+        'kmGrab': kmKebaca,
+        'bayar': bayarKebaca,
         'ambil': isBike(service) ? 1 : ambilJml,
         'antar': isBike(service) ? 1 : antarJml,
         'tahap': 0,
@@ -362,6 +438,7 @@ class _HomeState extends State<Home> {
       });
       namaC.clear(); nama2C.clear(); argoC.clear();
       ambilJml = 1; antarJml = 1;
+      kmKebaca = null; bayarKebaca = '';
     });
     simpan();
   }
@@ -408,7 +485,6 @@ class _HomeState extends State<Home> {
     var selesaiSemua = false;
     setState(() {
       if (tahapAmbil(t) && (t['tahap'] as int).isEven) {
-        // sampai di titik ambil
         if (pos != null) {
           if (nomorAmbil(t) == 1 && t['standbyLat'] != null) {
             t['kosong'] = Geolocator.distanceBetween(
@@ -423,10 +499,8 @@ class _HomeState extends State<Home> {
           t['lastLat'] = pos.latitude; t['lastLng'] = pos.longitude;
         }
       } else if (tahapAmbil(t)) {
-        // dapat orderan, selesai nunggu di resto
         t['nungguResto'] = (t['nungguResto'] as int) + (nowMs - (t['sejak'] as int)) ~/ 1000;
       } else {
-        // selesai satu antar
         if (pos != null && t['lastLat'] != null) {
           t['kmJalan'] = (t['kmJalan'] as num).toDouble() +
               Geolocator.distanceBetween((t['lastLat'] as num).toDouble(),
@@ -445,6 +519,7 @@ class _HomeState extends State<Home> {
           'nama': t['nama'], 'nama2': t['nama2'] ?? '', 'argo': t['argo'],
           'jumlah': jumlah, 'ambil': t['ambil'], 'antar': t['antar'],
           'km': (t['kmJalan'] as num).toDouble(), 'kosong': (t['kosong'] as num).toDouble(),
+          'kmGrab': t['kmGrab'], 'bayar': t['bayar'] ?? '',
           'nungguResto': t['nungguResto'], 'status': 'selesai',
           'standbyNama': t['standbyNama'], 'nungguTotal': t['nungguTotal'],
         });
@@ -452,7 +527,6 @@ class _HomeState extends State<Home> {
       }
     });
     simpan();
-    // Batch 1: habis antar terakhir, standby otomatis di titik itu
     if (selesaiSemua && trips.isEmpty && kerja && pos != null) {
       await standbyOtomatis(pos);
     } else if (selesaiSemua && trips.isEmpty && kerja) {
@@ -625,6 +699,15 @@ class _HomeState extends State<Home> {
         Flexible(child: Text(service, maxLines: 1, overflow: TextOverflow.ellipsis,
             style: const TextStyle(color: Colors.black45, fontSize: 12))),
       ]),
+      if (kmKebaca != null || bayarKebaca.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Text(
+          [
+            if (kmKebaca != null) 'Kebaca ${kmFmt(kmKebaca!)}',
+            if (bayarKebaca.isNotEmpty) bayarKebaca,
+          ].join(' · '),
+          style: const TextStyle(color: ungu, fontSize: 12, fontWeight: FontWeight.w700)),
+      ],
       const SizedBox(height: 10),
       Row(children: [
         tombolGrup('Bike', Icons.two_wheeler, refresh),
@@ -712,7 +795,6 @@ class _HomeState extends State<Home> {
         separatorBuilder: (_, __) => const SizedBox(height: 8),
         itemBuilder: (_, i) {
           final t = trips[i];
-          // trip lama dari versi 3.2 biar nggak error
           t['ambil'] ??= 1; t['antar'] ??= 1;
           t['tahap'] ??= (t['status'] as int?) ?? 0;
           t['kmJalan'] ??= 0.0; t['kosong'] ??= 0.0;
@@ -1180,7 +1262,6 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
   }
 }
 
-// Batch 1: rekap lengkap
 class HalamanRekap extends StatelessWidget {
   final List<dynamic> orders;
   const HalamanRekap({super.key, required this.orders});
@@ -1234,7 +1315,6 @@ class HalamanRekap extends StatelessWidget {
     final awalMinggu = hariIni.subtract(Duration(days: skrg.weekday - 1));
     final awalBulan = DateTime(skrg.year, skrg.month, 1);
 
-    // per layanan bulan ini
     final perLayanan = <String, Map<String, num>>{};
     for (final o in orders) {
       if (o['status'] != 'selesai') continue;

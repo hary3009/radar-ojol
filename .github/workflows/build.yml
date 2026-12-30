@@ -59,7 +59,36 @@ jobs:
           p.write_text(s)
           print("kunci beres")
           PY
-
+      - name: Daftarin tombol melayang dan baca layar
+        run: |
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          if 'SYSTEM_ALERT_WINDOW' not in s:
+              s = s.replace('<application', '<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <application', 1)
+          layanan = '''
+              <service
+                  android:name="com.example.radar_ojol.FloatingService"
+                  android:exported="false" />
+              <service
+                  android:name="com.example.radar_ojol.GrabReaderService"
+                  android:exported="true"
+                  android:label="RadarOjol Baca Layar"
+                  android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+                  <intent-filter>
+                      <action android:name="android.accessibilityservice.AccessibilityService" />
+                  </intent-filter>
+                  <meta-data
+                      android:name="android.accessibilityservice"
+                      android:resource="@xml/accessibility_config" />
+              </service>
+          '''
+          if 'GrabReaderService' not in s:
+              s = s.replace('</application>', layanan + '    </application>', 1)
+          p.write_text(s)
+          print('layanan kedaftar')
+          PY
       - name: Rakit APK
         run: |
           flutter pub add geolocator shared_preferences

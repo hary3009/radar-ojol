@@ -2,10 +2,21 @@ package com.example.radar_ojol
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.Toast
 
 class GrabReaderService : AccessibilityService() {
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        if (Settings.canDrawOverlays(this)) {
+            startService(Intent(this, FloatingService::class.java))
+        }
+        Toast.makeText(this, "RadarOjol baca layar nyala", Toast.LENGTH_SHORT).show()
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -42,6 +53,8 @@ class GrabReaderService : AccessibilityService() {
             .putString("pendingTeks", joined.take(500))
             .putLong("pendingWaktu", System.currentTimeMillis())
             .apply()
+
+        Toast.makeText(this, "Kebaca: $layanan Rp$argo", Toast.LENGTH_LONG).show()
     }
 
     private fun collect(node: AccessibilityNodeInfo, out: MutableList<String>) {

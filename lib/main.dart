@@ -1477,4 +1477,3 @@ class HalamanRekap extends StatelessWidget {
   }
 }
 
-16

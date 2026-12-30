@@ -91,13 +91,17 @@ jobs:
           print('layanan kedaftar')
           PY
 
-      - name: Tanam jembatan auto-isi
+      - name: Tanam jembatan auto-isi dan tombol melayang
         run: |
           mkdir -p android/app/src/main/kotlin/com/radarojol/radar_ojol
           cat > android/app/src/main/kotlin/com/radarojol/radar_ojol/MainActivity.kt <<'KT'
           package com.radarojol.radar_ojol
 
+          import android.content.ComponentName
           import android.content.Context
+          import android.content.Intent
+          import android.net.Uri
+          import android.provider.Settings
           import io.flutter.embedding.android.FlutterActivity
           import io.flutter.embedding.engine.FlutterEngine
           import io.flutter.plugin.common.MethodChannel
@@ -118,9 +122,35 @@ jobs:
                           }
                       }
               }
+
+              override fun onResume() {
+                  super.onResume()
+                  nyalainTombolMelayang()
+              }
+
+              private fun nyalainTombolMelayang() {
+                  if (Settings.canDrawOverlays(this)) {
+                      val intent = Intent().apply {
+                          component = ComponentName(
+                              packageName,
+                              "com.example.radar_ojol.FloatingService"
+                          )
+                      }
+                      try { startService(intent) } catch (_: Exception) {}
+                  } else {
+                      try {
+                          startActivity(
+                              Intent(
+                                  Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                  Uri.parse("package:$packageName")
+                              )
+                          )
+                      } catch (_: Exception) {}
+                  }
+              }
           }
           KT
-          echo "jembatan ketanam"
+          echo "jembatan dan tombol ketanam"
 
       - name: Rakit APK
         run: |

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'catat_capture.dart';
 
 void main() => runApp(const RadarApp());
 
@@ -125,7 +126,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) cekOrderKebaca();
   }
 
-  // Batch 4.1: ambil orderan terakhir yang kebaca dari layar Grab, isi form otomatis
   Future<void> cekOrderKebaca() async {
     try {
       const kanal = MethodChannel('radar_ojol/reader');
@@ -188,7 +188,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  // Batch 1: timer kerja reset sendiri kalau udah ganti hari
   void cekTengahMalam() {
     if (kerja && mulaiKerja != null) {
       final mulai = DateTime.fromMillisecondsSinceEpoch(mulaiKerja!);
@@ -411,6 +410,66 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     simpan();
   }
 
+  // Batch 4.2: simpan hasil baca capture riwayat Grab langsung ke rekap
+  Future<void> catatDariCapture() async {
+    final hasil = await Navigator.push<HasilCapture>(
+      context,
+      MaterialPageRoute(builder: (_) => const CatatCapturePage()),
+    );
+    if (hasil == null || !mounted) return;
+    const petaLayanan = {
+      'Bike Hemat': 'GrabBike Hemat',
+      'Bike Standard': 'GrabBike Standar',
+      'Food': 'GrabFood',
+      'Mart': 'GrabMart',
+      'Express': 'GrabExpress',
+    };
+    final layanan = petaLayanan[hasil.layanan] ?? hasil.layanan;
+    final sudahAda = orders.any((o) =>
+        (hasil.kode.isNotEmpty && o['kode'] == hasil.kode) ||
+        o['sidik'] == hasil.sidikJari);
+    if (sudahAda) {
+      pesan('Orderan ini udah kecatat bro, nggak gue dobelin');
+      return;
+    }
+    final mirip = orders.any((o) =>
+        o['status'] == 'selesai' &&
+        o['service'] == layanan &&
+        o['argo'] == hasil.argo &&
+        (o['tgl'] as String).startsWith(tglStr(hasil.jam)));
+    if (mirip) {
+      final lanjut = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Kayaknya udah ada'),
+          content: Text('Hari itu udah ada $layanan ${rp(hasil.argo)}. '
+              'Ini orderan yang sama, atau memang dapat dua kali?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false),
+                child: const Text('Sama, batalin')),
+            FilledButton(onPressed: () => Navigator.pop(context, true),
+                child: const Text('Beda, simpan')),
+          ],
+        ),
+      );
+      if (lanjut != true || !mounted) return;
+    }
+    setState(() {
+      orders.add({
+        'tgl': hasil.jam.toIso8601String(), 'service': layanan,
+        'nama': hasil.tempat.isEmpty ? '-' : hasil.tempat, 'nama2': '',
+        'argo': hasil.argo, 'jumlah': hasil.jumlah,
+        'ambil': hasil.jumlah, 'antar': hasil.jumlah,
+        'km': hasil.km, 'kosong': 0.0, 'kmGrab': hasil.km, 'bayar': '',
+        'nungguResto': 0, 'status': 'selesai',
+        'standbyNama': null, 'nungguTotal': 0,
+        'kode': hasil.kode, 'sidik': hasil.sidikJari, 'sumber': 'capture',
+      });
+    });
+    simpan();
+    pesan('Kecatat bro: $layanan ${rp(hasil.argo)} masuk rekap');
+  }
+
   void masukTrip() {
     final argo = int.tryParse(argoC.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
     if (argo <= 0) { pesan('Argo diisi dulu bro'); return; }
@@ -550,8 +609,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     });
     simpan();
   }
-
-  Widget kartu(Widget child, {EdgeInsets? pad}) => Container(
+    Widget kartu(Widget child, {EdgeInsets? pad}) => Container(
         width: double.infinity,
         padding: pad ?? const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
@@ -987,6 +1045,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     style: const TextStyle(color: Colors.black45, fontSize: 12)),
               ])),
               const SizedBox(width: 8),
+              IconButton(
+                onPressed: catatDariCapture,
+                icon: const Icon(Icons.photo_library_outlined, color: ungu),
+                tooltip: 'Catat dari riwayat Grab',
+              ),
               GestureDetector(
                 onTap: editNama,
                 child: Container(

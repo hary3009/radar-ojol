@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -10,8 +13,19 @@ class HasilCapture {
   final String tempat;
   final DateTime jam;
   final String kode;
+  // Pasangan pickup-drop sesuai kartu Rincian Grab: [{'pickup':..,'drop':..}]
+  final List<Map<String, String>> pasangan;
+  final int totalTarif;
+  final int biayaPlatform;
+  final int dibayarPenumpang;
+  final String bayar;
   HasilCapture(this.layanan, this.argo, this.km, this.jumlah, this.tempat,
-      this.jam, this.kode);
+      this.jam, this.kode,
+      {this.pasangan = const [],
+      this.totalTarif = 0,
+      this.biayaPlatform = 0,
+      this.dibayarPenumpang = 0,
+      this.bayar = ''});
   String get sidikJari => kode.isNotEmpty
       ? kode
       : '${jam.year}-${jam.month}-${jam.day} ${jam.hour}:${jam.minute} $layanan $argo';
@@ -33,6 +47,11 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
   String kode = '';
   bool membaca = false;
   String pesan = 'Pilih capture Rincian pendapatan dari Grab, atau isi manual di bawah.';
+  List<Map<String, String>> pasangan = [];
+  int totalTarif = 0;
+  int biayaPlatform = 0;
+  int dibayarPenumpang = 0;
+  String bayar = '';
 
   static const daftarLayanan = [
     'Bike Hemat',
@@ -50,12 +69,23 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
       membaca = true;
       pesan = 'Lagi dibaca bro...';
     });
-    final recognizer =
-        TextRecognizer(script: TextRecognitionScript.latin);
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final hasil = await recognizer
           .processImage(InputImage.fromFilePath(gambar.path));
-      bacaTeks(hasil.text);
+      // Baca piksel gambar buat lihat warna titik hijau/merah di kiri teks
+      Uint8List? piksel;
+      int lebar = 0;
+      try {
+        final bytes = await File(gambar.path).readAsBytes();
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        lebar = frame.image.width;
+        final data =
+            await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+        piksel = data?.buffer.asUint8List();
+      } catch (_) {}
+      bacaTeks(hasil, piksel, lebar);
     } catch (e) {
       setState(() => pesan = 'Gagal baca gambarnya. Isi manual aja bro.');
     } finally {
@@ -64,9 +94,56 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
     }
   }
 
-  void bacaTeks(String teks) {
+  // Warna titik di kiri sebuah baris teks: 'hijau' pickup, 'merah' drop, '' bukan lokasi
+  String warnaTitik(TextLine line, Uint8List? piksel, int lebar) {
+    if (piksel == null || lebar == 0) return '';
+    final box = line.boundingBox;
+    var hijau = 0, merah = 0;
+    final xAkhir = box.left.toInt().clamp(0, lebar);
+    for (var y = box.top.toInt(); y < box.bottom.toInt(); y += 2) {
+      for (var x = 0; x < xAkhir; x += 2) {
+        final i = (y * lebar + x) * 4;
+        if (i + 2 >= piksel.length) continue;
+        final r = piksel[i], g = piksel[i + 1], b = piksel[i + 2];
+        if (g > 110 && g > r + 40 && g > b + 30) hijau++;
+        if (r > 140 && r > g + 50 && r > b + 30) merah++;
+      }
+    }
+    if (hijau > 4 && hijau >= merah) return 'hijau';
+    if (merah > 4) return 'merah';
+    return '';
+  }
+
+  // Kumpulin lokasi bertitik dari daftar baris: [{jenis, teks}]
+  List<Map<String, String>> kumpulLokasi(
+      List<TextLine> baris, Uint8List? piksel, int lebar) {
+    final hasil = <Map<String, String>>[];
+    for (final line in baris) {
+      final teks = line.text.trim();
+      final rendah = teks.toLowerCase();
+      if (teks.isEmpty || rendah.contains('sembunyikan semua lokasi')) continue;
+      final warna = warnaTitik(line, piksel, lebar);
+      if (warna.isNotEmpty) {
+        hasil.add({'jenis': warna, 'teks': teks});
+      } else if (hasil.isNotEmpty &&
+          !rendah.contains('nontunai') &&
+          !rendah.contains('promo') &&
+          !rendah.contains('uang tunai') &&
+          !RegExp(r'^\d{1,2}:\d{2}\s*(am|pm)?$', caseSensitive: false)
+              .hasMatch(teks)) {
+        // Baris lanjutan alamat yang kepotong ke bawah
+        hasil.last['teks'] = '${hasil.last['teks']} $teks';
+      }
+    }
+    return hasil;
+  }
+
+  void bacaTeks(RecognizedText hasil, Uint8List? piksel, int lebar) {
+    final teks = hasil.text;
     final t = teks.replaceAll('\n', ' ');
     final rendah = t.toLowerCase();
+    final semuaBaris = [for (final b in hasil.blocks) ...b.lines]
+      ..sort((a, b) => a.boundingBox.top.compareTo(b.boundingBox.top));
 
     // Layanan
     if (rendah.contains('bike hemat')) {
@@ -84,27 +161,35 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
       layanan = 'Express';
     }
 
-    // Argo: angka pertama setelah "Total pendapatan bersih"
-    final idx = rendah.indexOf('total pendapatan bersih');
-    if (idx >= 0) {
-      final sesudah = t.substring(idx);
-      final m = RegExp(r'(\d{1,3}(?:\.\d{3})+)').firstMatch(sesudah);
-      if (m != null) argoCtrl.text = m.group(1)!.replaceAll('.', '');
+    int angkaSetelah(String label) {
+      final idx = rendah.indexOf(label);
+      if (idx < 0) return 0;
+      final m = RegExp(r'(\d{1,3}(?:\.\d{3})+|\d{3,})')
+          .firstMatch(t.substring(idx + label.length));
+      return m == null ? 0 : int.parse(m.group(1)!.replaceAll('.', ''));
     }
 
-    // Km
+    // Argo bersih, BUKAN dibayar penumpang
+    final argo = angkaSetelah('total pendapatan bersih');
+    if (argo > 0) argoCtrl.text = '$argo';
+    totalTarif = angkaSetelah('total tarif');
+    biayaPlatform = angkaSetelah('biaya platform');
+    dibayarPenumpang = angkaSetelah('dibayar penumpang');
+
+    bayar = rendah.contains('uang tunai')
+        ? 'Tunai'
+        : rendah.contains('nontunai')
+            ? 'Nontunai'
+            : rendah.contains('qris')
+                ? 'QRIS'
+                : '';
+
     final mKm = RegExp(r'(\d+[.,]\d+)\s*km').firstMatch(rendah);
     if (mKm != null) kmCtrl.text = mKm.group(1)!.replaceAll(',', '.');
 
-    // Kode orderan
     final mKode = RegExp(r'A-[A-Z0-9]{10,}').firstMatch(t);
     kode = mKode?.group(0) ?? '';
 
-    // Gabungan
-    final mGab = RegExp(r'(\d+)\s*orderan').firstMatch(rendah);
-    jumlah = mGab != null ? int.parse(mGab.group(1)!) : 1;
-
-    // Tanggal dan jam: 30 Des 2026, 8:38 PM
     final mTgl = RegExp(
             r'(\d{1,2})\s+(Jan|Feb|Mar|Apr|Mei|Jun|Jul|Agu|Sep|Okt|Nov|Des)\s+(\d{4}),?\s+(\d{1,2}):(\d{2})\s*(AM|PM)?')
         .firstMatch(t);
@@ -121,10 +206,48 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
           int.parse(mTgl.group(1)!), jam24, int.parse(mTgl.group(5)!));
     }
 
+    // --- Pickup & drop ---
+    // Double: pasangan asli ada di kartu Rincian bawah (hijau lalu merah bergantian).
+    // Daftar lokasi di atas itu urutan rute, pasangannya bisa ketuker.
+    pasangan = [];
+    final idxRincian = semuaBaris.lastIndexWhere(
+        (l) => l.text.trim().toLowerCase() == 'rincian');
+    if (idxRincian >= 0) {
+      final lokasi = kumpulLokasi(
+          semuaBaris.sublist(idxRincian + 1), piksel, lebar);
+      for (var i = 0; i + 1 < lokasi.length; i += 2) {
+        if (lokasi[i]['jenis'] == 'hijau' && lokasi[i + 1]['jenis'] == 'merah') {
+          pasangan.add(
+              {'pickup': lokasi[i]['teks']!, 'drop': lokasi[i + 1]['teks']!});
+        }
+      }
+    }
+    if (pasangan.isEmpty) {
+      // Single: lokasi di atas, sebelum peta / total pendapatan
+      final batas = semuaBaris.indexWhere((l) {
+        final r = l.text.toLowerCase();
+        return r.contains('rute yang') || r.contains('total pendapatan');
+      });
+      final atas = batas > 0 ? semuaBaris.sublist(0, batas) : semuaBaris;
+      final lokasi = kumpulLokasi(atas, piksel, lebar);
+      final pickups = lokasi.where((l) => l['jenis'] == 'hijau').toList();
+      final drops = lokasi.where((l) => l['jenis'] == 'merah').toList();
+      for (var i = 0; i < pickups.length && i < drops.length; i++) {
+        pasangan.add({'pickup': pickups[i]['teks']!, 'drop': drops[i]['teks']!});
+      }
+    }
+    if (pasangan.isNotEmpty) {
+      jumlah = pasangan.length;
+      tempatCtrl.text = pasangan.first['pickup']!;
+    } else {
+      final mGab = RegExp(r'(\d+)\s*orderan').firstMatch(rendah);
+      jumlah = mGab != null ? int.parse(mGab.group(1)!) : 1;
+    }
+
     setState(() {
       pesan = argoCtrl.text.isEmpty
           ? 'Argonya belum kebaca, cek capture-nya atau isi manual.'
-          : 'Kebaca bro. Cek dulu, benerin kalau ada yang meleset, baru simpan.';
+          : 'Kebaca bro${pasangan.isEmpty ? ', tapi pickup/drop belum' : ': ${pasangan.length} pasangan pickup-drop'}. Cek dulu, baru simpan.';
     });
   }
 
@@ -138,7 +261,12 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
     Navigator.pop(
         context,
         HasilCapture(layanan, argo, double.tryParse(kmCtrl.text) ?? 0, jumlah,
-            tempatCtrl.text.trim(), jam, kode));
+            tempatCtrl.text.trim(), jam, kode,
+            pasangan: pasangan,
+            totalTarif: totalTarif,
+            biayaPlatform: biayaPlatform,
+            dibayarPenumpang: dibayarPenumpang,
+            bayar: bayar));
   }
 
   @override
@@ -210,6 +338,20 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
                 labelText: 'Titik ambil (boleh kosong)',
                 border: OutlineInputBorder()),
           ),
+          if (pasangan.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            for (var i = 0; i < pasangan.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                    'Pickup ${i + 1}: ${pasangan[i]['pickup']}\nDrop ${i + 1}: ${pasangan[i]['drop']}',
+                    style: const TextStyle(fontSize: 13)),
+              ),
+          ],
+          if (totalTarif > 0)
+            Text(
+                'Total tarif Rp$totalTarif · Biaya platform Rp$biayaPlatform · Dibayar penumpang Rp$dibayarPenumpang',
+                style: const TextStyle(color: Colors.grey, fontSize: 12)),
           const SizedBox(height: 12),
           Text(
               'Jam orderan: ${jam.day}/${jam.month}/${jam.year} ${jam.hour.toString().padLeft(2, '0')}:${jam.minute.toString().padLeft(2, '0')}'

@@ -20,6 +20,25 @@ const grupLayanan = {
   'Paket': [('Food', 'GrabFood'), ('Mart', 'GrabMart'), ('Express', 'GrabExpress')],
 };
 bool isBike(String s) => s.startsWith('GrabBike');
+IconData ikonLayanan(String s) {
+  if (s.contains('Food')) return Icons.restaurant;
+  if (s.contains('Mart')) return Icons.shopping_basket;
+  if (s.contains('Express')) return Icons.inventory_2;
+  return Icons.two_wheeler;
+}
+Color warnaLayanan(String s) {
+  if (s.contains('Food')) return Colors.deepOrange;
+  if (s.contains('Mart')) return Colors.teal;
+  if (s.contains('Express')) return Colors.indigo;
+  return hijau;
+}
+String labelNunggu(String s) {
+  if (isBike(s)) return 'nunggu penumpang';
+  if (s.contains('Food')) return 'nunggu resto';
+  if (s.contains('Mart')) return 'nunggu toko';
+  if (s.contains('Express')) return 'nunggu barang';
+  return 'nunggu di titik ambil';
+}
 
 String rp(int v) {
   final s = v.toString();
@@ -74,6 +93,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int antarJml = 1;
   double? kmKebaca;
   String bayarKebaca = '';
+  String kodeKebaca = '';
+  String pickupKebaca = '';
+  String dropoffKebaca = '';
   final namaC = TextEditingController();
   final nama2C = TextEditingController();
   final argoC = TextEditingController();
@@ -111,7 +133,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     muat().then((_) => cekOrderKebaca());
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
       cekTengahMalam();
-      if (mounted) setState(() {});
+      if (mounted && kerja) setState(() {});
     });
   }
   @override
@@ -174,6 +196,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ? kmMentah.toDouble()
           : double.tryParse((kmMentah ?? '').toString().replaceAll(',', '.'));
       if (!mounted) return;
+      // Argo trip yang lagi jalan dikunci: bacaan baru nggak nimpa form
+      if (trips.isNotEmpty) return;
       setState(() {
         if (layanan != null) service = layanan;
         if (argo > 0) argoC.text = argo.toString();
@@ -181,7 +205,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (nama2.isNotEmpty) nama2C.text = nama2;
         if (ambil >= 1 && ambil <= 3) ambilJml = ambil;
         if (antar >= 1 && antar <= 3) antarJml = antar;
-        kmKebaca = km;
+        kmKebaca = (km != null && km > 0) ? km : null;
+        kodeKebaca = ambilTeks(['kode']);
+        pickupKebaca = ambilTeks(['pickup', 'dropoffPickup']);
+        dropoffKebaca = ambilTeks(['dropoff']);
         bayarKebaca = ambilTeks(['bayar', 'pembayaran', 'payment']);
       });
       pesan('Orderan kebaca bro, form udah keisi. Cek dulu, terus masukin ke trip');
@@ -254,7 +281,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (istirahat && istirahatMulai != null) d -= (nowMs - istirahatMulai!) ~/ 1000;
     return d < 0 ? 0 : d;
   }
-  int get rpPerJam => detikKerja > 60 ? (duitHariIni * 3600 ~/ detikKerja) : 0;
+  int get rpPerJam => detikKerja >= 3600 ? (duitHariIni * 3600 ~/ detikKerja) : 0;
   int get detikNunggu {
     if (!kerja || istirahat || trips.isNotEmpty || nungguMulai == null) return 0;
     return (nowMs - nungguMulai!) ~/ 1000;
@@ -302,8 +329,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> standbyOtomatis(Position pos) async {
+    // Selesai antar: standby nempel di titik drop terakhir, tanpa
+    // nyalain GPS / internet lagi. Nama jalan cuma pas tap Standby manual.
     final dikenal = titikDikenal(pos.latitude, pos.longitude);
-    final nama = dikenal ?? await namaJalan(pos.latitude, pos.longitude) ?? 'Titik standby';
+    final nama = dikenal ?? 'Titik drop terakhir';
     if (!mounted) return;
     setState(() {
       standbyNama = nama;
@@ -311,9 +340,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       standbyLng = pos.longitude;
       segmenMulai = nowMs;
       nungguMulai = nowMs;
-      if (dikenal == null) {
-        titik.add({'nama': nama, 'lat': pos.latitude, 'lng': pos.longitude});
-      }
+
     });
     simpan();
   }
@@ -483,7 +510,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         'nama2': nama2,
         'argo': argo,
         'kmGrab': kmKebaca,
-        'bayar': bayarKebaca,
+        'bayar': bayarKebaca, 'kode': kodeKebaca,
+        'pickupNama': pickupKebaca, 'dropNama': dropoffKebaca, 'titikOrder': <dynamic>[],
         'ambil': isBike(service) ? 1 : ambilJml,
         'antar': isBike(service) ? 1 : antarJml,
         'tahap': 0,
@@ -497,7 +525,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       });
       namaC.clear(); nama2C.clear(); argoC.clear();
       ambilJml = 1; antarJml = 1;
-      kmKebaca = null; bayarKebaca = '';
+      kmKebaca = null; bayarKebaca = ''; kodeKebaca = ''; pickupKebaca = ''; dropoffKebaca = '';
     });
     simpan();
   }
@@ -523,7 +551,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       final label = (t['ambil'] as int) > 1 ? ' $n' : '';
       return (t['tahap'] as int).isEven
           ? 'Menuju ambil$label'
-          : (isBike(t['service']) ? 'Nunggu penumpang' : 'Nunggu di resto$label');
+          : '${labelNunggu(t['service'])[0].toUpperCase()}${labelNunggu(t['service']).substring(1)}$label';
     }
     final n = nomorAntar(t);
     return (t['antar'] as int) > 1 ? 'Antar $n dari ${t['antar']}' : 'Antar';
@@ -539,6 +567,22 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> majuTrip(int i) async {
     final t = trips[i];
+    t['ambil'] ??= 1; t['antar'] ??= 1; t['tahap'] ??= 0;
+    final tahapTerakhir = (t['tahap'] as int) + 1 >= totalTahap(t);
+    if (tahapTerakhir) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Simpan ke Riwayat?'),
+          content: Text('${t['service']} · ${rp(t['argo'] as int)}\nArgo ini yang masuk rekap bro, cek dulu.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Belum')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Simpan')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     final pos = await ambilGps();
     if (!mounted) return;
     var selesaiSemua = false;
@@ -567,6 +611,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           t['lastLat'] = pos.latitude; t['lastLng'] = pos.longitude;
         }
       }
+      (t['titikOrder'] ??= <dynamic>[]).add({
+        'jenis': tahapAmbil(t) ? ((t['tahap'] as int).isEven ? 'Pickup' : 'Jalan') : 'Drop',
+        'nomor': tahapAmbil(t) ? nomorAmbil(t) : nomorAntar(t),
+        'lat': pos?.latitude, 'lng': pos?.longitude, 'jam': nowMs,
+      });
       t['tahap'] = (t['tahap'] as int) + 1;
       t['sejak'] = nowMs;
       if ((t['tahap'] as int) >= totalTahap(t)) {
@@ -577,7 +626,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           'tgl': DateTime.now().toIso8601String(), 'service': t['service'],
           'nama': t['nama'], 'nama2': t['nama2'] ?? '', 'argo': t['argo'],
           'jumlah': jumlah, 'ambil': t['ambil'], 'antar': t['antar'],
-          'km': (t['kmJalan'] as num).toDouble(), 'kosong': (t['kosong'] as num).toDouble(),
+          'km': (t['kmJalan'] as num).toDouble() > 0
+              ? (t['kmJalan'] as num).toDouble()
+              : ((t['kmGrab'] as num?)?.toDouble() ?? 0.0),
+          'kosong': (t['kosong'] as num).toDouble(),
+          'kode': t['kode'] ?? '', 'pickupNama': t['pickupNama'] ?? '',
+          'dropNama': t['dropNama'] ?? '', 'titikOrder': t['titikOrder'] ?? [],
           'kmGrab': t['kmGrab'], 'bayar': t['bayar'] ?? '',
           'nungguResto': t['nungguResto'], 'status': 'selesai',
           'standbyNama': t['standbyNama'], 'nungguTotal': t['nungguTotal'],
@@ -1242,7 +1296,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 const Expanded(child: Text('Riwayat', maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5))),
-                Text('${orders.where(hariIni).length} catatan',
+                Text('$jumlahOrderHariIni orderan \u00b7 ${orders.where(hariIni).length} catatan',
                     style: const TextStyle(color: Colors.black45, fontSize: 12)),
                 const Icon(Icons.chevron_right, color: Colors.black38),
               ]), pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 9)),
@@ -1263,6 +1317,27 @@ class HalamanRiwayat extends StatefulWidget {
 }
 class _HalamanRiwayatState extends State<HalamanRiwayat> {
   DateTime tanggal = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+  final Set<String> terbuka = {};
+
+  Future<void> editArgo(dynamic o) async {
+    final c = TextEditingController(text: '${o['argo']}');
+    final v = await showDialog<int>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Edit argo'),
+        content: TextField(controller: c, keyboardType: TextInputType.number, autofocus: true,
+            decoration: const InputDecoration(prefixText: 'Rp ', border: OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Batal')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context,
+                  int.tryParse(c.text.replaceAll(RegExp(r'[^0-9]'), ''))),
+              child: const Text('Simpan')),
+        ],
+      ),
+    );
+    if (v != null && v >= 0) { setState(() => o['argo'] = v); widget.onUbah(); }
+  }
 
   String labelTanggal(DateTime d) {
     const hari = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
@@ -1335,32 +1410,61 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
                       decoration: BoxDecoration(color: Colors.red, borderRadius: BorderRadius.circular(16)),
                       child: const Icon(Icons.delete, color: Colors.white)),
                   onDismissed: (_) { setState(() => widget.orders.remove(o)); widget.onUbah(); },
-                  child: Container(
+                  child: GestureDetector(
+                    onTap: () => setState(() {
+                      final k = o['tgl'] as String;
+                      terbuka.contains(k) ? terbuka.remove(k) : terbuka.add(k);
+                    }),
+                    onLongPress: () => editArgo(o),
+                    child: Container(
                     margin: const EdgeInsets.only(bottom: 8),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16),
                         boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.04),
                             blurRadius: 10, offset: const Offset(0, 3))]),
-                    child: Row(children: [
-                      Container(width: 34, height: 34,
-                          decoration: BoxDecoration(color: hijau, borderRadius: BorderRadius.circular(10)),
-                          child: const Center(child: Text('G',
-                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.w900)))),
-                      const SizedBox(width: 10),
-                      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('${o['service']}${namaGabung.isEmpty ? '' : ' · $namaGabung'}',
-                            maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w800)),
-                        Text('$jam · ${kmFmt((o['km'] as num).toDouble())} · nunggu resto ${dur(o['nungguResto'] ?? 0)}'
-                            '${o['standbyNama'] != null ? ' · dari ${o['standbyNama']}' : ''}',
-                            maxLines: 2, overflow: TextOverflow.ellipsis,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Container(width: 36, height: 36,
+                            decoration: BoxDecoration(
+                                color: warnaLayanan(o['service'] as String),
+                                borderRadius: BorderRadius.circular(11)),
+                            child: Icon(ikonLayanan(o['service'] as String),
+                                color: Colors.white, size: 20)),
+                        const SizedBox(width: 10),
+                        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('${o['service']}${namaGabung.isEmpty ? '' : ' \u00b7 $namaGabung'}',
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w800)),
+                          Text('$jam \u00b7 ${kmFmt(((o['km'] as num?)?.toDouble() ?? 0) > 0 ? (o['km'] as num).toDouble() : ((o['kmGrab'] as num?)?.toDouble() ?? 0))} \u00b7 ${o['ambil'] ?? 1} pickup \u00b7 ${o['antar'] ?? 1} drop',
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.black45, fontSize: 12)),
+                        ])),
+                        const SizedBox(width: 8),
+                        Text(batal ? 'BATAL' : rp(o['argo'] as int),
+                            style: TextStyle(fontWeight: FontWeight.w900,
+                                color: batal ? Colors.red : Colors.black)),
+                        Icon(terbuka.contains(o['tgl']) ? Icons.expand_less : Icons.expand_more,
+                            color: Colors.black38, size: 20),
+                      ]),
+                      if (terbuka.contains(o['tgl'])) ...[
+                        const SizedBox(height: 9),
+                        const Divider(height: 1),
+                        const SizedBox(height: 8),
+                        for (int n = 1; n <= ((o['ambil'] as int?) ?? 1); n++)
+                          Text('Pickup $n: ${n == 1 && ((o['pickupNama'] as String?) ?? '').isNotEmpty ? o['pickupNama'] : (n == 1 ? o['nama'] : (n == 2 ? ((o['nama2'] as String?) ?? '-') : '-'))}',
+                              style: const TextStyle(fontSize: 12.5)),
+                        for (int n = 1; n <= ((o['antar'] as int?) ?? 1); n++)
+                          Text('Drop $n: ${n == 1 && ((o['dropNama'] as String?) ?? '').isNotEmpty ? o['dropNama'] : '-'}',
+                              style: const TextStyle(fontSize: 12.5)),
+                        Text('${labelNunggu(o['service'] as String)} ${dur(o['nungguResto'] ?? 0)}'
+                            '${o['standbyNama'] != null ? ' \u00b7 dari ${o['standbyNama']}' : ''}'
+                            '${((o['kode'] as String?) ?? '').isNotEmpty ? ' \u00b7 ${o['kode']}' : ''}',
                             style: const TextStyle(color: Colors.black45, fontSize: 12)),
-                      ])),
-                      const SizedBox(width: 8),
-                      Text(batal ? 'BATAL' : rp(o['argo'] as int),
-                          style: TextStyle(fontWeight: FontWeight.w900,
-                              color: batal ? Colors.red : Colors.black)),
+                        const Text('Tekan lama kartu buat edit argo \u00b7 geser kiri buat hapus',
+                            style: TextStyle(color: Colors.black38, fontSize: 11)),
+                      ],
                     ]),
+                    ),
                   ),
                 );
               },

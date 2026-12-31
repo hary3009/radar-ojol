@@ -452,11 +452,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       'Express': 'GrabExpress',
     };
     final layanan = petaLayanan[hasil.layanan] ?? hasil.layanan;
-    final sudahAda = orders.any((o) =>
+    final lamaIdx = orders.indexWhere((o) =>
         (hasil.kode.isNotEmpty && o['kode'] == hasil.kode) ||
         o['sidik'] == hasil.sidikJari);
-    if (sudahAda) {
-      pesan('Orderan ini udah kecatat bro, nggak gue dobelin');
+    if (lamaIdx >= 0) {
+      setState(() {
+        final o = orders[lamaIdx];
+        if (hasil.pasangan.isNotEmpty) {
+          o['pasangan'] = hasil.pasangan;
+          o['ambil'] = hasil.pasangan.length;
+          o['antar'] = hasil.pasangan.length;
+          o['pickupNama'] = hasil.pasangan.first['pickup'];
+          o['dropNama'] = hasil.pasangan.first['drop'];
+          o['nama'] = hasil.pasangan.first['pickup'];
+          if (hasil.pasangan.length > 1) {
+            o['nama2'] = hasil.pasangan[1]['pickup'];
+          }
+        }
+        if (hasil.totalTarif > 0) o['totalTarif'] = hasil.totalTarif;
+        if (hasil.biayaPlatform > 0) o['biayaPlatform'] = hasil.biayaPlatform;
+        if (hasil.dibayarPenumpang > 0) {
+          o['dibayarPenumpang'] = hasil.dibayarPenumpang;
+        }
+        if (hasil.bayar.isNotEmpty) o['bayar'] = hasil.bayar;
+      });
+      simpan();
+      pesan('Data lama dilengkapi bro, pickup/drop-nya sekarang keisi');
       return;
     }
     final mirip = orders.any((o) =>
@@ -484,13 +505,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     setState(() {
       orders.add({
         'tgl': hasil.jam.toIso8601String(), 'service': layanan,
-        'nama': hasil.tempat.isEmpty ? '-' : hasil.tempat, 'nama2': '',
+        'nama': hasil.tempat.isEmpty ? '-' : hasil.tempat,
+        'nama2': hasil.pasangan.length > 1 ? hasil.pasangan[1]['pickup'] : '',
         'argo': hasil.argo, 'jumlah': hasil.jumlah,
         'ambil': hasil.jumlah, 'antar': hasil.jumlah,
         'km': hasil.km, 'kosong': 0.0, 'kmGrab': hasil.km, 'bayar': '',
         'nungguResto': 0, 'status': 'selesai',
         'standbyNama': null, 'nungguTotal': 0,
         'kode': hasil.kode, 'sidik': hasil.sidikJari, 'sumber': 'capture',
+        'pasangan': hasil.pasangan,
+        'pickupNama': hasil.pasangan.isEmpty ? '' : hasil.pasangan.first['pickup'],
+        'dropNama': hasil.pasangan.isEmpty ? '' : hasil.pasangan.first['drop'],
+        'totalTarif': hasil.totalTarif, 'biayaPlatform': hasil.biayaPlatform,
+        'dibayarPenumpang': hasil.dibayarPenumpang, 'bayar': hasil.bayar,
       });
     });
     simpan();
@@ -1450,12 +1477,21 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
                         const SizedBox(height: 9),
                         const Divider(height: 1),
                         const SizedBox(height: 8),
-                        for (int n = 1; n <= ((o['ambil'] as int?) ?? 1); n++)
-                          Text('Pickup $n: ${n == 1 && ((o['pickupNama'] as String?) ?? '').isNotEmpty ? o['pickupNama'] : (n == 1 ? o['nama'] : (n == 2 ? ((o['nama2'] as String?) ?? '-') : '-'))}',
-                              style: const TextStyle(fontSize: 12.5)),
-                        for (int n = 1; n <= ((o['antar'] as int?) ?? 1); n++)
-                          Text('Drop $n: ${n == 1 && ((o['dropNama'] as String?) ?? '').isNotEmpty ? o['dropNama'] : '-'}',
-                              style: const TextStyle(fontSize: 12.5)),
+                        if (o['pasangan'] is List && (o['pasangan'] as List).isNotEmpty)
+                          for (int n = 0; n < (o['pasangan'] as List).length; n++)
+                            Text('Pickup ${n + 1}: ${(o['pasangan'] as List)[n]['pickup']} \u2192 Drop ${n + 1}: ${(o['pasangan'] as List)[n]['drop']}',
+                                style: const TextStyle(fontSize: 12.5))
+                        else ...[
+                          for (int n = 1; n <= ((o['ambil'] as int?) ?? 1); n++)
+                            Text('Pickup $n: ${n == 1 && ((o['pickupNama'] as String?) ?? '').isNotEmpty ? o['pickupNama'] : (n == 1 ? o['nama'] : (n == 2 ? ((o['nama2'] as String?) ?? '-') : '-'))}',
+                                style: const TextStyle(fontSize: 12.5)),
+                          for (int n = 1; n <= ((o['antar'] as int?) ?? 1); n++)
+                            Text('Drop $n: ${n == 1 && ((o['dropNama'] as String?) ?? '').isNotEmpty ? o['dropNama'] : '-'}',
+                                style: const TextStyle(fontSize: 12.5)),
+                        ],
+                        if (((o['totalTarif'] as int?) ?? 0) > 0)
+                          Text('Tarif ${rp(o['totalTarif'] as int)} \u00b7 platform ${rp((o['biayaPlatform'] as int?) ?? 0)} \u00b7 penumpang bayar ${rp((o['dibayarPenumpang'] as int?) ?? 0)}',
+                              style: const TextStyle(color: Colors.black45, fontSize: 12)),
                         Text('${labelNunggu(o['service'] as String)} ${dur(o['nungguResto'] ?? 0)}'
                             '${o['standbyNama'] != null ? ' \u00b7 dari ${o['standbyNama']}' : ''}'
                             '${((o['kode'] as String?) ?? '').isNotEmpty ? ' \u00b7 ${o['kode']}' : ''}',

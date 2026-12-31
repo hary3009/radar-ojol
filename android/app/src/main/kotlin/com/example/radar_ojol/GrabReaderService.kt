@@ -8,16 +8,23 @@ import org.json.JSONObject
 
 class GrabReaderService : AccessibilityService() {
 
-    private var lastSaved = ""
-    private var lastTime = 0L
+    private var lastEventAt = 0L
 
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
+        if (pkg == packageName) return
         if (!pkg.contains("grab", ignoreCase = true)) return
 
+        val now = System.currentTimeMillis()
+        if (now - lastEventAt < 800) return
+        lastEventAt = now
+
         val root = rootInActiveWindow ?: return
+        val rootPkg = root.packageName?.toString() ?: return
+        if (rootPkg == packageName || !rootPkg.contains("grab", ignoreCase = true)) return
+
         val texts = mutableListOf<String>()
         collect(root, texts)
         if (texts.isEmpty()) return
@@ -25,44 +32,36 @@ class GrabReaderService : AccessibilityService() {
         val all = texts.joinToString("\n")
         val lower = all.lowercase()
 
-        val isPaymentScreen = lower.contains("total bayar") ||
-            lower.contains("pembayaran berhasil") ||
-            lower.contains("tunjukkan kode") ||
-            lower.contains("scan qr")
-        if (isPaymentScreen) return
+        val bukanOrderan = listOf(
+            "total bayar", "pembayaran berhasil", "tunjukkan kode", "scan qr",
+            "riwayat", "pendapatan hari ini", "total pendapatan",
+            "saldo", "dompet", "ovo cash", "insentif", "target harian",
+            "performa", "rating saya", "pusat bantuan", "pengaturan"
+        )
+        if (bukanOrderan.any { lower.contains(it) }) return
 
         val service = when {
             lower.contains("bike hemat") -> "Bike Hemat"
             lower.contains("bike standard") || lower.contains("grabbike standard") -> "Bike Standard"
             lower.contains("grabfood") -> "GrabFood"
             lower.contains("grabmart") -> "GrabMart"
-            lower.contains("grabexpress") -> "GrabExpress"
-            lower.contains("grabbike") || lower.contains("bike") -> "Bike Standard"
+            lower.contains("grabexpress") || lower.contains("grab express") -> "GrabExpress"
+            lower.contains("grabbike") -> "Bike Standard"
             else -> return
         }
 
-        val amounts = Regex("""Rp\s?([\d.]+)""").findAll(all)
-            .mapNotNull { it.groupValues[1].replace(".", "").toIntOrNull() }
-            .filter { it in 3000..500000 }
-            .toList()
-        if (amounts.isEmpty()) return
+        val tandaOrderan = listOf(
+            "lokasi", "perhentian", "pick up", "pickup", "drop off", "dropoff",
+            "jemput", "antar ke", "ambil di", "detail pesanan", "terima pesanan",
+            "gf-", "kode pesanan", "tiba di", "saya sudah sampai"
+        )
+        if (tandaOrderan.none { lower.contains(it) }) return
 
-        var income: Int? = null
-        val incomeMatch = Regex("""(?i)(pendapatan|penghasilan|anda menerima|total pendapatan)[^\d]{0,30}Rp\s?([\d.]+)""")
-            .find(all)
-        if (incomeMatch != null) {
-            income = incomeMatch.groupValues[2].replace(".", "").toIntOrNull()
-        }
-        if (income == null) {
-            income = if (service.startsWith("Bike")) {
-                amounts.filter { it >= 10200 }.minOrNull()
-            } else {
-                amounts.maxOrNull()
-            }
-        }
-        if (income == null) return
-
-        val passengerFare = amounts.firstOrNull { it != income }
+        val incomeMatch = Regex(
+            """(?i)(?<!total )(pendapatan|penghasilan|anda menerima|argo)[^\d]{0,30}Rp\s?([\d.]+)"""
+        ).find(all) ?: return
+        val income = incomeMatch.groupValues[2].replace(".", "").toIntOrNull() ?: return
+        if (income !in 3000..1000000) return
 
         val km = Regex("""([\d]+[.,][\d]+)\s*km""", RegexOption.IGNORE_CASE)
             .find(all)?.groupValues?.get(1)?.replace(",", ".")?.toDoubleOrNull()
@@ -74,6 +73,18 @@ class GrabReaderService : AccessibilityService() {
                 lower.contains("nontunai") || lower.contains("grabpay") -> "Non-tunai"
             else -> ""
         }
+
+        val lokasi = Regex("""(\d+)\s*(lokasi|perhentian)""", RegexOption.IGNORE_CASE)
+            .find(all)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        var ambil = 1
+        var antar = 1
+        if (lokasi >= 3) {
+            ambil = lokasi / 2
+            antar = lokasi - ambil
+        }
+
+        val kode = Regex("""(?i)\b(GF|GM|GE|GB)-?\d{3,}\b""")
+            .find(all)?.value?.uppercase() ?: ""
 
         fun afterLabel(vararg labels: String): String {
             for (i in texts.indices) {
@@ -91,26 +102,30 @@ class GrabReaderService : AccessibilityService() {
         val pickup = afterLabel("pick up", "pickup", "jemput", "ambil", "lokasi penjemputan")
         val dropoff = afterLabel("drop off", "dropoff", "antar", "tujuan", "lokasi pengantaran")
 
+        val prefs = getSharedPreferences("radar_ojol", Context.MODE_PRIVATE)
+        val key = if (kode.isNotEmpty()) kode else "$service-$income-$pickup-$dropoff-$lokasi"
+        val lastKey = prefs.getString("last_key", "")
+        val lastKeyTime = prefs.getLong("last_key_time", 0L)
+        if (key == lastKey && now - lastKeyTime < 30 * 60_000L) return
+
         val json = JSONObject().apply {
             put("service", service)
             put("income", income)
-            put("passengerFare", passengerFare ?: 0)
             put("km", km ?: 0.0)
             put("payment", payment)
             put("pickup", pickup)
             put("dropoff", dropoff)
-            put("time", System.currentTimeMillis())
+            put("lokasi", lokasi)
+            put("ambil", ambil)
+            put("antar", antar)
+            put("kode", kode)
+            put("time", now)
         }.toString()
 
-        val now = System.currentTimeMillis()
-        val key = "$service-$income-$pickup-$dropoff"
-        if (key == lastSaved && now - lastTime < 60_000) return
-        lastSaved = key
-        lastTime = now
-
-        getSharedPreferences("radar_ojol", Context.MODE_PRIVATE)
-            .edit()
+        prefs.edit()
             .putString("last_order", json)
+            .putString("last_key", key)
+            .putLong("last_key_time", now)
             .apply()
     }
 

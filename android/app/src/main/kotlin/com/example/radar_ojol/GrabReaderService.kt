@@ -19,6 +19,8 @@ class GrabReaderService : AccessibilityService() {
     private val prefs get() = getSharedPreferences("radar_ojol", Context.MODE_PRIVATE)
     private var lastKey = ""
     private var lastTime = 0L
+    private var lastBacaMs = 0L
+    private var lastHash = 0
 
     override fun onInterrupt() {}
 
@@ -34,6 +36,11 @@ class GrabReaderService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val pkg = event?.packageName?.toString() ?: return
         if (!pkg.contains("grab", ignoreCase = true)) return
+        // Hemat baterai: layar Grab berubah terus (peta, timer, sisa jarak).
+        // Baca paling cepat 800ms sekali, layar trip nggak hilang secepat itu.
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastBacaMs < 800) return
+        lastBacaMs = nowMs
         val root = rootInActiveWindow ?: return
         val raw = mutableListOf<String>()
         collect(root, raw)
@@ -49,6 +56,10 @@ class GrabReaderService : AccessibilityService() {
         }
         if (texts.isEmpty()) return
         val all = texts.joinToString("\n")
+        // Isi layar sama persis dengan bacaan lalu: tidur lagi aja
+        val h = all.hashCode()
+        if (h == lastHash) return
+        lastHash = h
         val lower = all.lowercase()
 
         // --- Layar pembatalan: trip batal, bersihkan ingatan, JANGAN dicatat ---

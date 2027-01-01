@@ -51,6 +51,21 @@ class GrabReaderService : AccessibilityService() {
         val all = texts.joinToString("\n")
         val lower = all.lowercase()
 
+        // --- Layar pembatalan: trip batal, bersihkan ingatan, JANGAN dicatat ---
+        if ((lower.contains("orderan dibatalkan") ||
+                lower.contains("pesanan dibatalkan") ||
+                lower.contains("perjalanan dibatalkan") ||
+                lower.contains("trip dibatalkan") ||
+                lower.contains("anda membatalkan")) &&
+            prefs.getInt("trip_income", 0) > 0) {
+            prefs.edit().remove("trip_income").remove("trip_service")
+                .remove("trip_pickup").remove("trip_dropoff")
+                .remove("trip_payment").remove("trip_stage").remove("trip_start")
+                .apply()
+            toast("Orderan batal bro, nggak dicatat")
+            return
+        }
+
         // --- Layar rating: penutup trip, pendapatan bersih buat konfirmasi ---
         if (lower.contains("nilai pengalaman anda") ||
             lower.contains("pendapatan bersih anda")) {
@@ -111,10 +126,14 @@ class GrabReaderService : AccessibilityService() {
             val e = prefs.edit()
             val incomeLama = prefs.getInt("trip_income", 0)
             // Trip baru kalau belum ada / layanan beda dan tahap awal
-            if (incomeLama == 0 || (stage == "menuju_jemput" &&
-                    prefs.getString("trip_stage", "") == "pembayaran")) {
+            val tahapLama = prefs.getString("trip_stage", "")
+            val tripBaru = incomeLama == 0 || (stage == "menuju_jemput" &&
+                (tahapLama == "pembayaran" || tahapLama == "antar" ||
+                    amounts.first() != incomeLama))
+            if (tripBaru) {
                 e.putLong("trip_start", System.currentTimeMillis())
                 e.putString("trip_pickup", ""); e.putString("trip_dropoff", "")
+                e.putInt("trip_income", amounts.first())
             }
             e.putString("trip_service", service)
             // Argo dikunci: cuma diisi sekali dari layar jalan

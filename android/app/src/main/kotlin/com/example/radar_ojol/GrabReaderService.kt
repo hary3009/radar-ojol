@@ -180,10 +180,14 @@ class GrabReaderService : AccessibilityService() {
 
     private fun selesaikanTrip(bersih: Int?) {
         val incomeKunci = prefs.getInt("trip_income", 0)
+        // Nggak ada trip aktif = layar selesai ini sudah pernah dicatat.
+        // Tanpa penjaga ini, panggilan kedua bikin kartu kosong
+        // berlabel Hemat (label bawaan) dengan argo yang sama.
+        if (incomeKunci <= 0) return
         val income = if (bersih != null && bersih >= 5000) bersih else incomeKunci
         if (income <= 0) return
         val start = prefs.getLong("trip_start", 0L)
-        val key = "selesai-$income-$start"
+        val key = "selesai-$income"
         val now = System.currentTimeMillis()
         if (key == lastKey && now - lastTime < 120_000) return
         lastKey = key; lastTime = now

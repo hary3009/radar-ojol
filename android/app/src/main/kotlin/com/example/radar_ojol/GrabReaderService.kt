@@ -61,6 +61,7 @@ class GrabReaderService : AccessibilityService() {
             prefs.edit().remove("trip_income").remove("trip_service")
                 .remove("trip_pickup").remove("trip_dropoff")
                 .remove("trip_payment").remove("trip_stage").remove("trip_start")
+                .remove("trip_km")
                 .apply()
             toast("Orderan batal bro, nggak dicatat")
             return
@@ -134,12 +135,21 @@ class GrabReaderService : AccessibilityService() {
                 e.putLong("trip_start", System.currentTimeMillis())
                 e.putString("trip_pickup", ""); e.putString("trip_dropoff", "")
                 e.putInt("trip_income", amounts.first())
+                e.putFloat("trip_km", 0f)
             }
             e.putString("trip_service", service)
             // Argo dikunci: cuma diisi sekali dari layar jalan
             if (incomeLama == 0) e.putInt("trip_income", amounts.first())
             if (payment.isNotEmpty()) e.putString("trip_payment", payment)
             e.putString("trip_stage", stage)
+            // Km trip: sisa jarak terbesar yang kebaca pas tahap antar
+            if (stage == "antar") {
+                val sisa = Regex("""([\d]+[.,][\d]+)\s*km""", RegexOption.IGNORE_CASE)
+                    .find(all)?.groupValues?.get(1)?.replace(",", ".")?.toFloatOrNull()
+                if (sisa != null && sisa > prefs.getFloat("trip_km", 0f)) {
+                    e.putFloat("trip_km", sisa)
+                }
+            }
             if (alamat.isNotEmpty()) {
                 if (stage == "antar") e.putString("trip_dropoff", alamat)
                 else if (prefs.getString("trip_pickup", "").isNullOrEmpty())
@@ -180,7 +190,7 @@ class GrabReaderService : AccessibilityService() {
         antre(JSONObject().apply {
             put("service", prefs.getString("trip_service", "Bike Hemat"))
             put("income", income)
-            put("km", 0.0)
+            put("km", prefs.getFloat("trip_km", 0f).toDouble())
             put("payment", prefs.getString("trip_payment", ""))
             put("pickup", prefs.getString("trip_pickup", ""))
             put("dropoff", prefs.getString("trip_dropoff", ""))
@@ -190,6 +200,7 @@ class GrabReaderService : AccessibilityService() {
         prefs.edit().remove("trip_income").remove("trip_service")
             .remove("trip_pickup").remove("trip_dropoff")
             .remove("trip_payment").remove("trip_stage").remove("trip_start")
+                .remove("trip_km")
             .apply()
         toast("Tercatat ${rp(income)} bro")
     }

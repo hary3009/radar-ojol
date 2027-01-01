@@ -115,6 +115,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String standbyNama = 'Belum catat titik';
   double? standbyLat, standbyLng;
   bool gpsSibuk = false;
+  bool readerAktif = true; // dicek lewat kanal, default anggap nyala
 
   Timer? timer;
   int get nowMs => DateTime.now().millisecondsSinceEpoch;
@@ -151,10 +152,61 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> cekOrderKebaca() async {
     try {
       const kanal = MethodChannel('radar_ojol/reader');
+      try {
+        final aktif = await kanal.invokeMethod<bool>('readerAktif');
+        if (mounted && aktif != null && aktif != readerAktif) {
+          setState(() => readerAktif = aktif);
+        }
+      } catch (_) {} // MainActivity belum ada method-nya, anggap nyala
       final mentah = await kanal.invokeMethod<String>('getLastOrder');
       if (mentah == null || mentah.isEmpty) return;
-      await kanal.invokeMethod('clearLastOrder');
-      final d = jsonDecode(mentah) as Map<String, dynamic>;
+      // Reader baru ngirim antrian JSON array. Yang auto=true langsung
+      // masuk rekap, yang auto=false lanjut ke form kayak dulu.
+      final terurai = jsonDecode(mentah);
+      final daftar = terurai is List ? terurai : [terurai];
+      var adaAuto = 0;
+      Map<String, dynamic>? d;
+      for (final item in daftar) {
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        if (m['auto'] == true) {
+          final argoAuto = (m['income'] as num?)?.toInt() ?? 0;
+          final sidik = (m['sidik'] ?? '').toString();
+          final sudah = orders.any((o) => o['sidik'] == sidik && sidik.isNotEmpty);
+          if (argoAuto >= 5000 && !sudah && mounted) {
+            final svcMentah = (m['service'] ?? '').toString().toLowerCase();
+            setState(() {
+              orders.add({
+                'tgl': DateTime.fromMillisecondsSinceEpoch(
+                        (m['time'] as num?)?.toInt() ?? nowMs)
+                    .toIso8601String(),
+                'service': svcMentah.contains('hemat')
+                    ? 'GrabBike Hemat' : 'GrabBike Standar',
+                'nama': '-', 'nama2': '', 'argo': argoAuto,
+                'jumlah': 1, 'ambil': 1, 'antar': 1,
+                'km': 0.0, 'kosong': 0.0, 'kmGrab': null,
+                'bayar': (m['payment'] ?? '').toString(),
+                'nungguResto': 0, 'status': 'selesai',
+                'standbyNama': null, 'nungguTotal': 0,
+                'kode': '', 'sidik': sidik, 'sumber': 'auto',
+                'pickupNama': (m['pickup'] ?? '').toString(),
+                'dropNama': (m['dropoff'] ?? '').toString(),
+              });
+            });
+            adaAuto++;
+          }
+        } else {
+          d = m;
+        }
+      }
+      if (adaAuto > 0) {
+        await simpan();
+        pesan('Tercatat otomatis bro, $adaAuto orderan masuk rekap');
+      }
+      if (d == null) {
+        await kanal.invokeMethod('clearLastOrder');
+        return;
+      }
       String ambilTeks(List<String> kunci) {
         for (final k in kunci) {
           final v = d[k];
@@ -211,6 +263,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         dropoffKebaca = ambilTeks(['dropoff']);
         bayarKebaca = ambilTeks(['bayar', 'pembayaran', 'payment']);
       });
+      await kanal.invokeMethod('clearLastOrder');
       pesan('Orderan kebaca bro, form udah keisi. Cek dulu, terus masukin ke trip');
     } catch (_) {}
   }
@@ -1148,6 +1201,33 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ),
               ),
             ]),
+            if (!readerAktif) ...[
+              const SizedBox(height: 9),
+              GestureDetector(
+                onTap: () async {
+                  try {
+                    await const MethodChannel('radar_ojol/reader')
+                        .invokeMethod('bukaSettingAccessibility');
+                  } catch (_) {}
+                },
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFE8E8),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: const Row(children: [
+                    Icon(Icons.warning_amber_rounded, color: Colors.red, size: 20),
+                    SizedBox(width: 8),
+                    Expanded(child: Text(
+                      'Reader mati bro, orderan nggak kebaca otomatis. Tap buat nyalain.',
+                      style: TextStyle(color: Colors.red, fontWeight: FontWeight.w700, fontSize: 12.5),
+                    )),
+                  ]),
+                ),
+              ),
+            ],
             const SizedBox(height: 9),
             kartu(Row(children: [
               ikonKotak(Icons.account_balance_wallet_outlined, ungu, unguMuda),

@@ -409,26 +409,99 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     var kategori = kategoriAwal;
     var sumber = 'Tunai';
     var waktu = DateTime.now();
+    var grupBuka = grupKeluar.entries
+        .firstWhere((g) => g.value.contains(kategoriAwal),
+            orElse: () => grupKeluar.entries.first)
+        .key;
+    var catatanBuka = false;
     final nominalC = TextEditingController();
     final catatanC = TextEditingController();
+    int nominal() =>
+        int.tryParse(nominalC.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    // Sering dipakai: dari history, kalau belum ada pakai bawaan.
+    final hitungKat = <String, int>{};
+    for (final e in pengeluaran) {
+      final k = (e['kategori'] ?? '').toString();
+      if (k.isNotEmpty) hitungKat[k] = (hitungKat[k] ?? 0) + 1;
+    }
+    final sering = hitungKat.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final daftarSering = sering.isEmpty
+        ? ['BBM', 'Makan', 'Kopi', 'Parkir']
+        : sering.take(4).map((e) => e.key).toList();
+    void pilihKategori(String k, StateSetter setD) => setD(() {
+          kategori = k;
+          grupBuka = grupKeluar.entries
+              .firstWhere((g) => g.value.contains(k),
+                  orElse: () => grupKeluar.entries.first)
+              .key;
+        });
+    bool simpanKeluar() {
+      final n = nominal();
+      if (n <= 0) return false;
+      setState(() => pengeluaran.add({
+            'tgl': waktu.toIso8601String(),
+            'kategori': kategori, 'nominal': n, 'sumber': sumber,
+            'catatan': catatanC.text.trim(),
+          }));
+      simpan();
+      return true;
+    }
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
         title: const Text('Catat pengeluaran'),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: nominalC, autofocus: true,
+              keyboardType: TextInputType.number,
+              onChanged: (_) => setD(() {}),
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
+              decoration: dekorInput('Nominal', ikon: Icons.payments_outlined, awalan: 'Rp ')),
+          const SizedBox(height: 8),
+          Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 7, runSpacing: 7, children: [
+            for (final n in [5000, 10000, 15000, 20000, 35000, 50000])
+              ActionChip(label: Text('${n ~/ 1000}rb'),
+                labelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                onPressed: () => setD(() => nominalC.text = '$n')),
+          ])),
+          const SizedBox(height: 12),
+          const Align(alignment: Alignment.centerLeft,
+              child: Text('Sering dipakai',
+                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Colors.white60))),
+          const SizedBox(height: 5),
+          Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 7, runSpacing: 7, children: [
+            for (final k in daftarSering)
+              ChoiceChip(avatar: Icon(ikonKeluar(k), size: 16, color: Colors.white),
+                label: Text(k), selected: kategori == k, selectedColor: ungu,
+                labelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                onSelected: (_) => pilihKategori(k, setD)),
+          ])),
+          const SizedBox(height: 12),
           for (final g in grupKeluar.entries) ...[
-            Align(alignment: Alignment.centerLeft, child: Text(g.key,
-                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5, color: Colors.white60))),
-            const SizedBox(height: 5),
-            Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 7, runSpacing: 7, children: [
-              for (final k in g.value)
-                ChoiceChip(avatar: Icon(ikonKeluar(k), size: 16, color: Colors.white),
-                  label: Text(k), selected: kategori == k, selectedColor: ungu,
-                  labelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-                  onSelected: (_) => setD(() => kategori = k)),
-            ])),
-            const SizedBox(height: 10),
+            InkWell(
+              onTap: () => setD(() => grupBuka = grupBuka == g.key ? '' : g.key),
+              child: Padding(padding: const EdgeInsets.symmetric(vertical: 7),
+                child: Row(children: [
+                  Expanded(child: Text(
+                      g.value.contains(kategori) ? '${g.key} · $kategori' : g.key,
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5))),
+                  Icon(grupBuka == g.key ? Icons.expand_less : Icons.expand_more,
+                      color: Colors.white54, size: 20),
+                ])),
+            ),
+            if (grupBuka == g.key) ...[
+              Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 7, runSpacing: 7, children: [
+                for (final k in g.value)
+                  ChoiceChip(avatar: Icon(ikonKeluar(k), size: 16, color: Colors.white),
+                    label: Text(k), selected: kategori == k, selectedColor: ungu,
+                    labelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                    onSelected: (_) => pilihKategori(k, setD)),
+              ])),
+              const SizedBox(height: 6),
+            ],
+            const Divider(height: 1, color: Colors.white12),
           ],
+          const SizedBox(height: 12),
           Row(children: [
             for (final s in ['Tunai', 'Nontunai']) ...[
               ChoiceChip(label: Text(s), selected: sumber == s, selectedColor: ungu,
@@ -436,9 +509,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 onSelected: (_) => setD(() => sumber = s)),
               const SizedBox(width: 7),
             ],
-            Expanded(child: TextButton.icon(
-              icon: const Icon(Icons.schedule, size: 17),
-              label: Text('${waktu.day}/${waktu.month} ${waktu.hour.toString().padLeft(2, '0')}.${waktu.minute.toString().padLeft(2, '0')}'),
+            const Spacer(),
+            ActionChip(
+              avatar: const Icon(Icons.schedule, size: 16, color: Colors.white),
+              label: Text('${waktu.day}/${waktu.month} · ${waktu.hour.toString().padLeft(2, '0')}.${waktu.minute.toString().padLeft(2, '0')}'),
+              labelStyle: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
               onPressed: () async {
                 final tgl = await showDatePicker(context: ctx, initialDate: waktu,
                     firstDate: DateTime(2024), lastDate: DateTime.now());
@@ -447,49 +522,38 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 if (jam == null) return;
                 setD(() => waktu = DateTime(tgl.year, tgl.month, tgl.day, jam.hour, jam.minute));
               },
-            )),
+            ),
           ]),
-          const SizedBox(height: 12),
-          TextField(controller: nominalC, autofocus: true,
-              keyboardType: TextInputType.number,
-              decoration: dekorInput('Nominal', ikon: Icons.payments_outlined, awalan: 'Rp ')),
-          const SizedBox(height: 9),
-          TextField(controller: catatanC,
-              decoration: dekorInput('Catatan (boleh kosong)', ikon: Icons.edit_note_outlined)),
-          if (keluarHariIni.isNotEmpty) ...[
-            const SizedBox(height: 14),
-            const Align(alignment: Alignment.centerLeft,
-                child: Text('Keluar hari ini, tap buat hapus',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5))),
-            for (final e in keluarHariIni.reversed)
-              ListTile(
-                dense: true, contentPadding: EdgeInsets.zero,
-                leading: Icon(ikonKeluar(e['kategori'] ?? ''), color: ungu, size: 20),
-                title: Text((e['catatan'] ?? '').toString().isEmpty
-                    ? (e['kategori'] ?? '') : '${e['kategori']} · ${e['catatan']}',
-                    style: const TextStyle(fontSize: 13)),
-                trailing: Text(rp((e['nominal'] as num).toInt()),
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                onTap: () {
-                  setState(() => pengeluaran.remove(e));
-                  simpan(); setD(() {});
-                },
-              ),
-          ],
+          const SizedBox(height: 10),
+          Align(alignment: Alignment.centerLeft,
+              child: Text('Sisa setelah ini ${rp(bersihHariIni - nominal())}',
+                  style: const TextStyle(color: Colors.white54, fontSize: 12.5, fontWeight: FontWeight.w700))),
+          const SizedBox(height: 6),
+          if (!catatanBuka)
+            Align(alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => setD(() => catatanBuka = true),
+                  icon: const Icon(Icons.edit_note_outlined, size: 18),
+                  label: const Text('Catatan (boleh kosong)'),
+                ))
+          else
+            TextField(controller: catatanC,
+                decoration: dekorInput('Catatan (boleh kosong)', ikon: Icons.edit_note_outlined)),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          TextButton(
+            onPressed: () {
+              if (!simpanKeluar()) return;
+              setD(() { nominalC.clear(); catatanC.clear(); waktu = DateTime.now(); });
+              pesan('Tercatat bro, catat lagi aja');
+            },
+            child: const Text('Simpan + lagi'),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: ungu),
             onPressed: () {
-              final n = int.tryParse(nominalC.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-              if (n <= 0) return;
-              setState(() => pengeluaran.add({
-                    'tgl': waktu.toIso8601String(),
-                    'kategori': kategori, 'nominal': n, 'sumber': sumber,
-                    'catatan': catatanC.text.trim(),
-                  }));
-              simpan();
+              if (!simpanKeluar()) return;
               Navigator.pop(ctx);
               pesan('Pengeluaran tercatat bro, sisa hari ini ${rp(bersihHariIni)}');
             },
@@ -1608,7 +1672,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       kartuRadar(),
       const SizedBox(height: 12),
       kartu(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        _menuAtur(Icons.my_location, 'Standby sekarang', standbyNama, catatStandby),
+        _menuAtur(Icons.my_location, 'Titik standby terakhir', '$standbyNama · tap buat update posisi sekarang', catatStandby),
         if (last != null) ...[
           _menuAtur(Icons.trip_origin, 'Last pickup',
               '${namaPendek(last['pickupNama'] ?? last['nama'])} · ${(last['tgl'] as String).substring(11, 16)}', () {}),
@@ -2446,4 +2510,3 @@ class _RadarPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
-

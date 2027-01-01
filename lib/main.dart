@@ -209,14 +209,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       }
       String ambilTeks(List<String> kunci) {
         for (final k in kunci) {
-          final v = d[k];
+          final v = d![k];
           if (v != null && v.toString().trim().isNotEmpty) return v.toString().trim();
         }
         return '';
       }
       int ambilAngka(List<String> kunci) {
         for (final k in kunci) {
-          final v = d[k];
+          final v = d![k];
           if (v is num) return v.toInt();
           if (v != null) {
             final n = int.tryParse(v.toString().replaceAll(RegExp(r'[^0-9]'), ''));
@@ -1696,4 +1696,3 @@ class HalamanRekap extends StatelessWidget {
     );
   }
 }
-

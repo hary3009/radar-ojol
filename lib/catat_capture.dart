@@ -19,13 +19,15 @@ class HasilCapture {
   final int biayaPlatform;
   final int dibayarPenumpang;
   final String bayar;
+  final int tip;
   HasilCapture(this.layanan, this.argo, this.km, this.jumlah, this.tempat,
       this.jam, this.kode,
       {this.pasangan = const [],
       this.totalTarif = 0,
       this.biayaPlatform = 0,
       this.dibayarPenumpang = 0,
-      this.bayar = ''});
+      this.bayar = '',
+      this.tip = 0});
   String get sidikJari => kode.isNotEmpty
       ? kode
       : '${jam.year}-${jam.month}-${jam.day} ${jam.hour}:${jam.minute} $layanan $argo';
@@ -41,7 +43,7 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
   final argoCtrl = TextEditingController();
   final kmCtrl = TextEditingController();
   final tempatCtrl = TextEditingController();
-  String layanan = 'Food';
+  String layanan = 'Bike Hemat';
   int jumlah = 1;
   DateTime jam = DateTime.now();
   String kode = '';
@@ -52,6 +54,7 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
   int biayaPlatform = 0;
   int dibayarPenumpang = 0;
   String bayar = '';
+  int tip = 0;
 
   static const daftarLayanan = [
     'Bike Hemat',
@@ -171,27 +174,48 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
       layanan = 'Express';
     }
 
+    // Cari angka per baris terurut, BUKAN teks rata: urutan blok OCR acak,
+    // angka kode booking (A-A975...) pernah keambil jadi argo Rp975.
     int angkaSetelah(String label) {
-      final idx = rendah.indexOf(label);
-      if (idx < 0) return 0;
-      final m = RegExp(r'(\d{1,3}(?:\.\d{3})+|\d{3,})')
-          .firstMatch(t.substring(idx + label.length));
-      return m == null ? 0 : int.parse(m.group(1)!.replaceAll('.', ''));
+      for (var i = 0; i < semuaBaris.length; i++) {
+        final baris = semuaBaris[i].text.trim();
+        final r = baris.toLowerCase();
+        if (!r.contains(label)) continue;
+        // Angka di baris yang sama setelah label, lalu 3 baris berikutnya
+        final calon = <String>[
+          baris.substring(r.indexOf(label) + label.length),
+          for (var j = i + 1; j < semuaBaris.length && j <= i + 3; j++)
+            semuaBaris[j].text.trim(),
+        ];
+        for (final c in calon) {
+          if (c.toLowerCase().contains('kode')) continue; // baris kode dicuekin
+          final m = RegExp(r'Rp\s?(\d{1,3}(?:\.\d{3})+|\d{4,})')
+                  .firstMatch(c) ??
+              RegExp(r'(\d{1,3}(?:\.\d{3})+)').firstMatch(c);
+          if (m == null) continue;
+          final v = int.parse(m.group(1)!.replaceAll('.', ''));
+          if (v >= 5000) return v; // argo di bawah 5rb = salah baca
+        }
+      }
+      return 0;
     }
 
     // Argo bersih, BUKAN dibayar penumpang
-    final argo = angkaSetelah('total pendapatan bersih');
+    var argo = angkaSetelah('total pendapatan bersih');
+    if (argo == 0) argo = angkaSetelah('pendapatan dasar');
     if (argo > 0) argoCtrl.text = '$argo';
     totalTarif = angkaSetelah('total tarif');
     biayaPlatform = angkaSetelah('biaya platform');
     dibayarPenumpang = angkaSetelah('dibayar penumpang');
+    tip = angkaSetelah('tip');
+    if (tip > 0 && argo > tip) { argo -= tip; argoCtrl.text = '$argo'; }
 
     bayar = rendah.contains('uang tunai')
         ? 'Tunai'
         : rendah.contains('nontunai')
             ? 'Nontunai'
             : rendah.contains('qris')
-                ? 'QRIS'
+                ? 'Nontunai'
                 : '';
 
     final mKm = RegExp(r'(\d+[.,]\d+)\s*km').firstMatch(rendah);
@@ -263,9 +287,9 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
 
   void simpan() {
     final argo = int.tryParse(argoCtrl.text.replaceAll('.', '')) ?? 0;
-    if (argo <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Argonya isi dulu bro')));
+    if (argo < 5000) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Argo segitu nggak masuk akal bro, cek lagi')));
       return;
     }
     Navigator.pop(
@@ -276,7 +300,7 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
             totalTarif: totalTarif,
             biayaPlatform: biayaPlatform,
             dibayarPenumpang: dibayarPenumpang,
-            bayar: bayar));
+            bayar: bayar, tip: tip));
   }
 
   @override
@@ -291,7 +315,7 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
             icon: const Icon(Icons.image),
             label: Text(membaca ? 'Membaca...' : 'PILIH CAPTURE GRAB'),
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF7C3AED),
+              backgroundColor: const Color(0xFF4DA3FF), foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 16),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(999)),
@@ -370,7 +394,7 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
           FilledButton(
             onPressed: simpan,
             style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF16A34A),
+              backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 18),
               shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(999)),

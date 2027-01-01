@@ -103,6 +103,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   List<dynamic> orders = [];
   List<dynamic> trips = [];
   List<dynamic> titik = [];
+  List<dynamic> pengeluaran = [];
 
   int target = 200000;
   bool kerja = false;
@@ -298,6 +299,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       orders = d['orders'] ?? [];
       trips = d['trips'] ?? [];
       titik = d['titik'] ?? [];
+      pengeluaran = d['pengeluaran'] ?? [];
       target = d['target'] ?? 200000;
       namaDriver = d['namaDriver'] ?? '';
       kerja = d['kerja'] ?? false;
@@ -317,7 +319,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> simpan() async {
     final p = await SharedPreferences.getInstance();
     await p.setString('radar_v3', jsonEncode({
-      'orders': orders, 'trips': trips, 'titik': titik, 'target': target,
+      'orders': orders, 'trips': trips, 'titik': titik, 'pengeluaran': pengeluaran, 'target': target,
       'namaDriver': namaDriver,
       'kerja': kerja, 'istirahat': istirahat, 'mulaiKerja': mulaiKerja,
       'istirahatTotal': istirahatTotal, 'istirahatMulai': istirahatMulai,
@@ -330,6 +332,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   List<dynamic> get orderHariIni =>
       orders.where((o) => hariIni(o) && o['status'] == 'selesai').toList();
   int get duitHariIni => orderHariIni.fold(0, (a, o) => a + (o['argo'] as int));
+  List<dynamic> get keluarHariIni =>
+      pengeluaran.where((e) => hariIni(e)).toList();
+  int get totalKeluarHariIni =>
+      keluarHariIni.fold(0, (a, e) => a + ((e['nominal'] as num?)?.toInt() ?? 0));
+  int get bersihHariIni => duitHariIni - totalKeluarHariIni;
   int get jumlahOrderHariIni =>
       orderHariIni.fold(0, (a, o) => a + ((o['jumlah'] as int?) ?? 1));
   double get kmHariIni =>
@@ -343,7 +350,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (istirahat && istirahatMulai != null) d -= (nowMs - istirahatMulai!) ~/ 1000;
     return d < 0 ? 0 : d;
   }
-  int get rpPerJam => detikKerja >= 3600 ? (duitHariIni * 3600 ~/ detikKerja) : 0;
+  int get rpPerJam => detikKerja >= 3600 ? (bersihHariIni * 3600 ~/ detikKerja) : 0;
   int get detikNunggu {
     if (!kerja || istirahat || trips.isNotEmpty || nungguMulai == null) return 0;
     return (nowMs - nungguMulai!) ~/ 1000;
@@ -351,6 +358,179 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int get detikSegmen {
     if (!kerja || istirahat || trips.isNotEmpty || segmenMulai == null) return 0;
     return (nowMs - segmenMulai!) ~/ 1000;
+  }
+
+
+  static const kategoriKeluar = ['Bensin', 'Makan', 'Parkir', 'Kuota', 'Servis', 'Lainnya'];
+  IconData ikonKeluar(String k) => switch (k) {
+        'Bensin' => Icons.local_gas_station_outlined,
+        'Makan' => Icons.restaurant_outlined,
+        'Parkir' => Icons.local_parking_outlined,
+        'Kuota' => Icons.wifi_outlined,
+        'Servis' => Icons.build_outlined,
+        _ => Icons.more_horiz,
+      };
+
+  void catatPengeluaran([String kategoriAwal = 'Bensin']) {
+    var kategori = kategoriAwal;
+    final nominalC = TextEditingController();
+    final catatanC = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
+        title: const Text('Catat pengeluaran'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Wrap(spacing: 7, runSpacing: 7, children: [
+            for (final k in kategoriKeluar)
+              ChoiceChip(
+                avatar: Icon(ikonKeluar(k), size: 16,
+                    color: kategori == k ? Colors.white : ungu),
+                label: Text(k),
+                selected: kategori == k,
+                selectedColor: ungu,
+                labelStyle: TextStyle(
+                    color: kategori == k ? Colors.white : Colors.black87,
+                    fontWeight: FontWeight.w700),
+                onSelected: (_) => setD(() => kategori = k),
+              ),
+          ]),
+          const SizedBox(height: 12),
+          TextField(controller: nominalC, autofocus: true,
+              keyboardType: TextInputType.number,
+              decoration: dekorInput('Nominal', ikon: Icons.payments_outlined, awalan: 'Rp ')),
+          const SizedBox(height: 9),
+          TextField(controller: catatanC,
+              decoration: dekorInput('Catatan (boleh kosong)', ikon: Icons.edit_note_outlined)),
+          if (keluarHariIni.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            const Align(alignment: Alignment.centerLeft,
+                child: Text('Keluar hari ini, tap buat hapus',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5))),
+            for (final e in keluarHariIni.reversed)
+              ListTile(
+                dense: true, contentPadding: EdgeInsets.zero,
+                leading: Icon(ikonKeluar(e['kategori'] ?? ''), color: ungu, size: 20),
+                title: Text((e['catatan'] ?? '').toString().isEmpty
+                    ? (e['kategori'] ?? '') : '${e['kategori']} · ${e['catatan']}',
+                    style: const TextStyle(fontSize: 13)),
+                trailing: Text(rp((e['nominal'] as num).toInt()),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+                onTap: () {
+                  setState(() => pengeluaran.remove(e));
+                  simpan(); setD(() {});
+                },
+              ),
+          ],
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: ungu),
+            onPressed: () {
+              final n = int.tryParse(nominalC.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+              if (n <= 0) return;
+              setState(() => pengeluaran.add({
+                    'tgl': DateTime.now().toIso8601String(),
+                    'kategori': kategori, 'nominal': n,
+                    'catatan': catatanC.text.trim(),
+                  }));
+              simpan();
+              Navigator.pop(ctx);
+              pesan('Pengeluaran tercatat bro, bersih hari ini ${rp(bersihHariIni)}');
+            },
+            child: const Text('Simpan'),
+          ),
+        ],
+      )),
+    );
+  }
+
+  String isiBackup() => jsonEncode({
+        'aplikasi': 'RadarOjol', 'versi': 1,
+        'dibuat': DateTime.now().toIso8601String(),
+        'orders': orders, 'trips': trips, 'titik': titik,
+        'pengeluaran': pengeluaran, 'target': target, 'namaDriver': namaDriver,
+      });
+
+  Future<void> backupData() async {
+    final isi = isiBackup();
+    try {
+      await const MethodChannel('radar_ojol/reader')
+          .invokeMethod('bagikanBackup', {'isi': isi, 'nama': 'radarojol-backup.json'});
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: isi));
+      pesan('Backup kesalin bro, tempel ke Drive atau WhatsApp buat disimpan');
+    }
+  }
+
+  Future<void> terapkanRestore(String isi) async {
+    try {
+      final d = jsonDecode(isi) as Map<String, dynamic>;
+      if (d['aplikasi'] != 'RadarOjol' || d['orders'] is! List) {
+        pesan('File itu bukan backup RadarOjol bro');
+        return;
+      }
+      setState(() {
+        orders = d['orders'] ?? [];
+        trips = d['trips'] ?? [];
+        titik = d['titik'] ?? [];
+        pengeluaran = d['pengeluaran'] ?? [];
+        target = d['target'] ?? target;
+        namaDriver = d['namaDriver'] ?? namaDriver;
+      });
+      await simpan();
+      pesan('Restore beres bro, ${orders.length} catatan balik lagi');
+    } catch (_) {
+      pesan('Backup-nya nggak kebaca bro, cek file-nya');
+    }
+  }
+
+  Future<void> restoreData() async {
+    String? isi;
+    try {
+      isi = await const MethodChannel('radar_ojol/reader')
+          .invokeMethod<String>('pilihBackup');
+    } catch (_) {}
+    if (isi != null && isi.isNotEmpty) return terapkanRestore(isi);
+    if (!mounted) return;
+    final c = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore dari teks backup'),
+        content: TextField(controller: c, maxLines: 6,
+            decoration: const InputDecoration(
+                hintText: 'Tempel isi backup di sini', border: OutlineInputBorder())),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: ungu),
+            onPressed: () { Navigator.pop(ctx); terapkanRestore(c.text); },
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void menuBackup() {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(
+          leading: const Icon(Icons.cloud_upload_outlined, color: ungu),
+          title: const Text('Backup data'),
+          subtitle: const Text('Kirim ke Drive, WhatsApp, atau email'),
+          onTap: () { Navigator.pop(ctx); backupData(); },
+        ),
+        ListTile(
+          leading: const Icon(Icons.cloud_download_outlined, color: ungu),
+          title: const Text('Restore data'),
+          subtitle: const Text('Ambil dari file backup, data sekarang ketimpa'),
+          onTap: () { Navigator.pop(ctx); restoreData(); },
+        ),
+      ])),
+    );
   }
 
   Future<Position?> ambilGps() async {
@@ -1189,6 +1369,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ])),
               const SizedBox(width: 8),
               IconButton(
+                onPressed: menuBackup,
+                icon: const Icon(Icons.cloud_outlined, color: ungu),
+                tooltip: 'Backup dan restore',
+              ),
+              IconButton(
                 onPressed: catatDariCapture,
                 icon: const Icon(Icons.photo_library_outlined, color: ungu),
                 tooltip: 'Catat dari riwayat Grab',
@@ -1242,9 +1427,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               ikonKotak(Icons.account_balance_wallet_outlined, ungu, unguMuda),
               const SizedBox(width: 9),
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('Hari ini', style: TextStyle(color: Colors.black45, fontSize: 12)),
+                Text('Bersih hari ini · kotor ${rp(duitHariIni)} · keluar ${rp(totalKeluarHariIni)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.black45, fontSize: 11.5)),
                 FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft,
-                    child: Text(rp(duitHariIni), maxLines: 1,
+                    child: Text(rp(bersihHariIni), maxLines: 1,
                         style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900))),
               ])),
               Column(children: [
@@ -1262,7 +1447,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   const SizedBox(width: 3),
                   Text(rp(rpPerJam), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: ungu)),
                 ]),
-                const Text('per jam', style: TextStyle(color: Colors.black45, fontSize: 11)),
+                const Text('bersih per jam', style: TextStyle(color: Colors.black45, fontSize: 11)),
               ]),
             ])),
             const SizedBox(height: 8),
@@ -1307,6 +1492,30 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ),
               ])),
             ),
+            const SizedBox(height: 8),
+            kartu(Row(children: [
+              ikonKotak(Icons.payments_outlined, Colors.deepOrange, const Color(0xFFFFEDE3)),
+              const SizedBox(width: 9),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Pengeluaran hari ini', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
+                Text(keluarHariIni.isEmpty
+                    ? 'Belum ada keluar tercatat'
+                    : keluarHariIni.reversed.take(2).map((e) => '${e['kategori']} ${rp((e['nominal'] as num).toInt())}').join(' · '),
+                    maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.black45, fontSize: 11.5)),
+              ])),
+              Text(rp(totalKeluarHariIni),
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15, color: Colors.deepOrange)),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: () => catatPengeluaran(),
+                style: FilledButton.styleFrom(backgroundColor: ungu,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20))),
+                child: const Text('+ Catat', style: TextStyle(fontWeight: FontWeight.w800)),
+              ),
+            ]), pad: const EdgeInsets.symmetric(horizontal: 14, vertical: 9)),
             const SizedBox(height: 8),
             kartu(Column(children: [
               Row(children: [

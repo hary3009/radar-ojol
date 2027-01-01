@@ -94,6 +94,16 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
     }
   }
 
+  // Bersihin sisa OCR: titik lokasi kebaca huruf O, angka 0 nyasar di kata
+  String bersihkanLokasi(String teks) {
+    var t = teks.trim();
+    t = t.replaceAll(RegExp(r'^[O0]\s+'), ''); // "O Rm sinar" -> "Rm sinar"
+    t = t.replaceAll(RegExp(r'^[O0](?=[A-Z]\s)'), ''); // "OE Komplek" -> "E Komplek"
+    t = t.replaceAllMapped(
+        RegExp(r'(?<=[A-Za-z])0(?=[A-Za-z])'), (_) => 'o'); // Lipp0 -> Lippo
+    return t;
+  }
+
   // Warna titik di kiri sebuah baris teks: 'hijau' pickup, 'merah' drop, '' bukan lokasi
   String warnaTitik(TextLine line, Uint8List? piksel, int lebar) {
     if (piksel == null || lebar == 0) return '';
@@ -124,7 +134,7 @@ class _CatatCapturePageState extends State<CatatCapturePage> {
       if (teks.isEmpty || rendah.contains('sembunyikan semua lokasi')) continue;
       final warna = warnaTitik(line, piksel, lebar);
       if (warna.isNotEmpty) {
-        hasil.add({'jenis': warna, 'teks': teks});
+        hasil.add({'jenis': warna, 'teks': bersihkanLokasi(teks)});
       } else if (hasil.isNotEmpty &&
           !rendah.contains('nontunai') &&
           !rendah.contains('promo') &&

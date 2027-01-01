@@ -184,7 +184,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     ? 'GrabBike Hemat' : 'GrabBike Standar',
                 'nama': '-', 'nama2': '', 'argo': argoAuto,
                 'jumlah': 1, 'ambil': 1, 'antar': 1,
-                'km': 0.0, 'kosong': 0.0, 'kmGrab': null,
+                'km': (m['km'] as num?)?.toDouble() ?? 0.0, 'kosong': 0.0,
+                'kmGrab': (m['km'] as num?)?.toDouble(),
                 'bayar': (m['payment'] ?? '').toString(),
                 'nungguResto': 0, 'status': 'selesai',
                 'standbyNama': null, 'nungguTotal': 0,
@@ -1696,3 +1697,4 @@ class HalamanRekap extends StatelessWidget {
     );
   }
 }
+

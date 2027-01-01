@@ -2447,4 +2447,3 @@ class _RadarPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-16

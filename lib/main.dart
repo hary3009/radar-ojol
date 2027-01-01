@@ -182,7 +182,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     .toIso8601String(),
                 'service': svcMentah.contains('hemat')
                     ? 'GrabBike Hemat' : 'GrabBike Standar',
-                'nama': '-', 'nama2': '', 'argo': argoAuto,
+                'nama': () {
+                  final p = (m['pickup'] ?? '').toString().trim();
+                  if (p.isEmpty) return '-';
+                  var pendek = p.split(',').first.trim();
+                  if (pendek.toLowerCase().startsWith('dekat '))
+                    pendek = pendek.substring(6).trim();
+                  return pendek.isEmpty ? '-' : pendek;
+                }(),
+                'nama2': '', 'argo': argoAuto,
                 'jumlah': 1, 'ambil': 1, 'antar': 1,
                 'km': (m['km'] as num?)?.toDouble() ?? 0.0, 'kosong': 0.0,
                 'kmGrab': (m['km'] as num?)?.toDouble(),
@@ -1463,7 +1471,9 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
   Widget build(BuildContext context) {
     final daftar = widget.orders
         .where((o) => (o['tgl'] as String).startsWith(tglStr(tanggal)))
-        .toList().reversed.toList();
+        .toList()
+      // Urut jam orderan, kartu susulan jatuh ke posisi jamnya
+      ..sort((a, b) => (b['tgl'] as String).compareTo(a['tgl'] as String));
     final selesai = daftar.where((o) => o['status'] == 'selesai').toList();
     final total = selesai.fold<int>(0, (a, o) => a + (o['argo'] as int));
     final jmlOrderan = selesai.fold<int>(0, (a, o) => a + (((o['jumlah'] as int?) ?? 1)));
@@ -1505,8 +1515,14 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
                 final o = daftar[i];
                 final jam = (o['tgl'] as String).substring(11, 16);
                 final batal = o['status'] == 'batal';
+                final namaMentah = ((o['nama'] as String?) ?? '').trim();
+                var namaJudul = (namaMentah.isEmpty || namaMentah == '-')
+                    ? ((o['pickupNama'] as String?) ?? '').split(',').first.trim()
+                    : namaMentah;
+                if (namaJudul.toLowerCase().startsWith('dekat '))
+                  namaJudul = namaJudul.substring(6).trim();
                 final namaGabung = [
-                  if ((o['nama'] as String).isNotEmpty) o['nama'] as String,
+                  if (namaJudul.isNotEmpty && namaJudul != '-') namaJudul,
                   if (((o['nama2'] as String?) ?? '').isNotEmpty) o['nama2'] as String,
                 ].join(' + ');
                 return Dismissible(
@@ -1697,4 +1713,3 @@ class HalamanRekap extends StatelessWidget {
     );
   }
 }
-

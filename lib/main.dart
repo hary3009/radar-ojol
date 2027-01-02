@@ -429,8 +429,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return span >= 3600 ? duitHariIni * 3600 ~/ span : 0;
   }
   int get detikNunggu {
-    if (!kerja || istirahat || trips.isNotEmpty || nungguMulai == null) return 0;
-    return (nowMs - nungguMulai!) ~/ 1000;
+    if (!kerja || istirahat || trips.isNotEmpty) return 0;
+    // Nunggu dihitung dari yang paling akhir: awal standby, atau
+    // orderan terakhir hari ini. Jadi habis drop, timer mulai lagi
+    // dari nol walau orderannya kecatat lewat jalur capture.
+    var mulai = nungguMulai ?? nowMs;
+    for (final o in orderHariIni) {
+      if (o['status'] != 'selesai') continue;
+      final t = DateTime.tryParse(o['tgl'] ?? '')?.millisecondsSinceEpoch;
+      if (t != null && t > mulai) mulai = t;
+    }
+    final d = (nowMs - mulai) ~/ 1000;
+    return d < 0 ? 0 : d;
   }
   int get detikSegmen {
     if (!kerja || istirahat || trips.isNotEmpty || segmenMulai == null) return 0;
@@ -1678,7 +1688,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           Row(children: [
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Sisa', style: TextStyle(color: Colors.white54, fontSize: 12)),
-              Text(rp(bersihHariIni), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+              Text(rp(bersihHariIni), style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: bersihHariIni < 0 ? Colors.redAccent : null)),
             ])),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Text('Pengeluaran', style: TextStyle(color: Colors.white54, fontSize: 12)),
@@ -1846,7 +1856,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             _barisUang('Omset hari ini', duitHariIni, ungu),
             _barisUang('Pengeluaran hari ini', totalKeluarHariIni, Colors.deepOrange),
             const Divider(height: 22, color: Colors.white12),
-            _barisUang('Sisa hari ini', bersihHariIni, Colors.white, besar: true),
+            _barisUang('Sisa hari ini', bersihHariIni, bersihHariIni < 0 ? Colors.redAccent : Colors.white, besar: true),
           ])),
           const SizedBox(height: 12),
           FilledButton.icon(
@@ -1953,7 +1963,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Text('© 2026–2027 HarDev',
                 style: TextStyle(color: Colors.white38, fontSize: 12)),
             SizedBox(height: 2),
-            Text('Versi 3.6.0',
+            Text('Versi 3.6.1',
                 style: TextStyle(color: Colors.white24, fontSize: 11)),
           ])),
         ],

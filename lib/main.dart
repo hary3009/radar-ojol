@@ -243,6 +243,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 'nungguResto': 0, 'status': 'selesai',
                 'standbyNama': null, 'nungguTotal': 0,
                 'kode': '', 'sidik': sidik, 'sumber': 'auto',
+                'selesaiMs': (m['end_time'] as num?)?.toInt(),
                 'pickupNama': (m['pickup'] ?? '').toString(),
                 'dropNama': (m['dropoff'] ?? '').toString(),
               });
@@ -436,7 +437,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     var mulai = nungguMulai ?? nowMs;
     for (final o in orderHariIni) {
       if (o['status'] != 'selesai') continue;
-      final t = DateTime.tryParse(o['tgl'] ?? '')?.millisecondsSinceEpoch;
+      final t = (o['selesaiMs'] as num?)?.toInt() ??
+          DateTime.tryParse(o['tgl'] ?? '')?.millisecondsSinceEpoch;
       if (t != null && t > mulai) mulai = t;
     }
     final d = (nowMs - mulai) ~/ 1000;
@@ -1963,7 +1965,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             Text('© 2026–2027 HarDev',
                 style: TextStyle(color: Colors.white38, fontSize: 12)),
             SizedBox(height: 2),
-            Text('Versi 3.6.1',
+            Text('Versi 3.6.2',
                 style: TextStyle(color: Colors.white24, fontSize: 11)),
           ])),
         ],

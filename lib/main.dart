@@ -36,10 +36,29 @@ Color warnaLayanan(String s) {
   return hijau;
 }
 String labelBayar(dynamic v) {
-  final s = (v ?? '').toString().toLowerCase();
-  if (s.contains('tunai') && !s.contains('nontunai')) return 'Tunai';
-  if (s.contains('nontunai') || s.contains('qr') || s.contains('ovo')) return 'Nontunai';
-  return '';
+  // Normalisasi dulu: "non tunai" / "non-tunai" jadi "nontunai",
+  // biar nggak kecap Tunai cuma gara-gara ada spasi.
+  final s = (v ?? '').toString().toLowerCase().replaceAll(RegExp(r'[\s\-_]'), '');
+  if (s.isEmpty) return '';
+  if (s.contains('nontunai') || s.contains('qris') || s.contains('qr') ||
+      s.contains('ovo') || s.contains('grabpay')) return 'Nontunai';
+  if (s.contains('tunai') || s.contains('cash')) return 'Tunai';
+  return 'Bayar?';
+}
+String rapihAlamat(dynamic v) {
+  // Buang potongan alamat yang ngulang, misal nama perumahan dobel.
+  final bagian = (v ?? '').toString().split(',');
+  final terlihat = <String>{};
+  final hasil = <String>[];
+  for (final b in bagian) {
+    final t = b.trim();
+    if (t.isEmpty) continue;
+    final kunci = t.toLowerCase();
+    if (terlihat.any((x) => x.contains(kunci) || kunci.contains(x))) continue;
+    terlihat.add(kunci);
+    hasil.add(t);
+  }
+  return hasil.join(', ');
 }
 String namaPendek(dynamic v) {
   var s = (v ?? '').toString().split(',').first.trim();
@@ -827,7 +846,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       standbyLat = pos.latitude;
       standbyLng = pos.longitude;
       segmenMulai = nowMs;
-      nungguMulai ??= nowMs;
+      nungguMulai = nowMs;
       titik.removeWhere((t) => Geolocator.distanceBetween(pos.latitude, pos.longitude,
               (t['lat'] as num).toDouble(), (t['lng'] as num).toDouble()) <= 150);
       titik.add({'nama': nama, 'lat': pos.latitude, 'lng': pos.longitude});
@@ -1933,6 +1952,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             SizedBox(height: 2),
             Text('© 2026–2027 HarDev',
                 style: TextStyle(color: Colors.white38, fontSize: 12)),
+            SizedBox(height: 2),
+            Text('Versi 3.6.0',
+                style: TextStyle(color: Colors.white24, fontSize: 11)),
           ])),
         ],
       ));
@@ -2527,7 +2549,7 @@ class _HalamanRiwayatState extends State<HalamanRiwayat> {
                                 style: const TextStyle(fontSize: 12.5))
                         else ...[
                           for (int n = 1; n <= ((o['ambil'] as int?) ?? 1); n++)
-                            Text('Pickup $n: ${n == 1 && ((o['pickupNama'] as String?) ?? '').isNotEmpty ? o['pickupNama'] : (n == 1 ? o['nama'] : (n == 2 ? ((o['nama2'] as String?) ?? '-') : '-'))}',
+                            Text('Pickup $n: ${n == 1 && ((o['pickupNama'] as String?) ?? '').isNotEmpty ? rapihAlamat(o['pickupNama']) : (n == 1 ? o['nama'] : (n == 2 ? ((o['nama2'] as String?) ?? '-') : '-'))}',
                                 style: const TextStyle(fontSize: 12.5)),
                           for (int n = 1; n <= ((o['antar'] as int?) ?? 1); n++)
                             Text('Drop $n: ${n == 1 && ((o['dropNama'] as String?) ?? '').isNotEmpty ? o['dropNama'] : '-'}',

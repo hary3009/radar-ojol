@@ -14,6 +14,8 @@ import org.json.JSONObject
 // Sudah sampai -> Jemput -> Turunkan -> Pembayaran/QRIS -> rating.
 // Argo dikunci dari layar jalan. Angka layar pembayaran TIDAK dipakai.
 // Orderan selesai masuk antrian di "last_order" (JSON array), diimpor main.dart.
+// Fix: cek Nontunai SEBELUM Tunai (kata "nontunai" mengandung "tunai").
+// Fix: jam orderan = jam mulai trip (pickup), jam selesai dikirim terpisah.
 class GrabReaderService : AccessibilityService() {
 
     private val prefs get() = getSharedPreferences("radar_ojol", Context.MODE_PRIVATE)
@@ -114,11 +116,14 @@ class GrabReaderService : AccessibilityService() {
             .filter { it in 5000..500000 }.toList()
         if (amounts.isEmpty()) return
 
+        // Urutan penting: Nontunai dicek dulu, karena kata "nontunai"
+        // mengandung kata "tunai". Kalau Tunai dicek duluan, semua
+        // orderan nontunai ikut kecap Tunai.
         val payment = when {
             lower.contains("pembayaran kode qr") || lower.contains("qris") -> "QRIS"
-            lower.contains("tunai") || lower.contains("cash") -> "Tunai"
             lower.contains("ovo") || lower.contains("non-tunai") ||
                 lower.contains("nontunai") || lower.contains("grabpay") -> "Non-tunai"
+            lower.contains("tunai") || lower.contains("cash") -> "Tunai"
             else -> ""
         }
 
@@ -209,7 +214,11 @@ class GrabReaderService : AccessibilityService() {
             put("payment", prefs.getString("trip_payment", ""))
             put("pickup", prefs.getString("trip_pickup", ""))
             put("dropoff", prefs.getString("trip_dropoff", ""))
-            put("time", now); put("auto", true)
+            // Jam tampil = jam mulai trip (pickup), jam selesai terpisah
+            // buat timer nunggu di main.dart.
+            put("time", if (start > 0) start else now)
+            put("end_time", now)
+            put("auto", true)
             put("sidik", "auto-$start-$income")
         })
         prefs.edit().remove("trip_income").remove("trip_service")

@@ -116,14 +116,16 @@ class GrabReaderService : AccessibilityService() {
             .filter { it in 5000..500000 }.toList()
         if (amounts.isEmpty()) return
 
-        // Urutan penting: Nontunai dicek dulu, karena kata "nontunai"
-        // mengandung kata "tunai". Kalau Tunai dicek duluan, semua
-        // orderan nontunai ikut kecap Tunai.
+        // Rapatkan dulu: "Non Tunai" / "non-tunai" / "nontunai" semua
+        // jadi "nontunai". Tanpa ini cek nontunai nggak pernah kena
+        // kalau Grab nulisnya pakai spasi, lalu kata "tunai" di
+        // dalamnya yang kena duluan.
+        val rapat = lower.replace(Regex("[\\s\\-_]"), "")
         val payment = when {
-            lower.contains("pembayaran kode qr") || lower.contains("qris") -> "QRIS"
-            lower.contains("ovo") || lower.contains("non-tunai") ||
-                lower.contains("nontunai") || lower.contains("grabpay") -> "Non-tunai"
-            lower.contains("tunai") || lower.contains("cash") -> "Tunai"
+            rapat.contains("pembayarankodeqr") || rapat.contains("qris") -> "QRIS"
+            rapat.contains("nontunai") || rapat.contains("ovo") ||
+                rapat.contains("grabpay") -> "Non-tunai"
+            rapat.contains("tunai") || rapat.contains("cash") -> "Tunai"
             else -> ""
         }
 
@@ -150,6 +152,7 @@ class GrabReaderService : AccessibilityService() {
             if (tripBaru) {
                 e.putLong("trip_start", System.currentTimeMillis())
                 e.putString("trip_pickup", ""); e.putString("trip_dropoff", "")
+                e.putString("trip_payment", "")
                 e.putInt("trip_income", amounts.first())
                 e.putFloat("trip_km", 0f)
             }

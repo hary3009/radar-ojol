@@ -121,6 +121,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   List<dynamic> trips = [];
   List<dynamic> titik = [];
   List<dynamic> pengeluaran = [];
+  List<dynamic> geser = [];
+  Map<String, dynamic> maintenance = {};
+  String terakhirBackup = '';
+  // Titik awal motor, 2 Jan 2027 pagi sebelum berangkat.
+  static const double baseOdo = 69789;
+  static const double baseTripOli = 749.5;
+  static const String baseTgl = '2027-01-02';
 
   int target = 200000;
   bool kerja = false;
@@ -318,6 +325,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       trips = d['trips'] ?? [];
       titik = d['titik'] ?? [];
       pengeluaran = d['pengeluaran'] ?? [];
+      geser = d['geser'] ?? [];
+      maintenance = Map<String, dynamic>.from(d['maintenance'] ?? {});
+      terakhirBackup = d['terakhirBackup'] ?? '';
       target = d['target'] ?? 200000;
       namaDriver = d['namaDriver'] ?? '';
       fotoProfil = d['fotoProfil'] ?? '';
@@ -338,7 +348,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> simpan() async {
     final p = await SharedPreferences.getInstance();
     await p.setString('radar_v3', jsonEncode({
-      'orders': orders, 'trips': trips, 'titik': titik, 'pengeluaran': pengeluaran, 'target': target,
+      'orders': orders, 'trips': trips, 'titik': titik, 'pengeluaran': pengeluaran, 'geser': geser,
+      'maintenance': maintenance, 'terakhirBackup': terakhirBackup, 'target': target,
       'namaDriver': namaDriver, 'fotoProfil': fotoProfil,
       'kerja': kerja, 'istirahat': istirahat, 'mulaiKerja': mulaiKerja,
       'istirahatTotal': istirahatTotal, 'istirahatMulai': istirahatMulai,
@@ -364,6 +375,27 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   double get kosongHariIni =>
       orderHariIni.fold(0.0, (a, o) => a + ((o['kosong'] as num?)?.toDouble() ?? 0));
   int get argoTripJalan => trips.fold(0, (a, t) => a + (t['argo'] as int));
+  double get kmGeserHariIni => geser.where((g) => hariIni(g))
+      .fold(0.0, (a, g) => a + ((g['km'] as num?)?.toDouble() ?? 0));
+  double get kmNonArgoHariIni => kosongHariIni + kmGeserHariIni;
+  double get kmTotalHariIni => kmHariIni + kmNonArgoHariIni;
+  double get kmSejakBase {
+    var total = 0.0;
+    for (final o in orders) {
+      if (o['status'] != 'selesai') continue;
+      if ((o['tgl'] as String).compareTo(baseTgl) < 0) continue;
+      total += ((o['km'] as num?)?.toDouble() ?? 0) +
+          ((o['kosong'] as num?)?.toDouble() ?? 0);
+    }
+    for (final g in geser) {
+      if ((g['tgl'] as String).compareTo(baseTgl) < 0) continue;
+      total += (g['km'] as num?)?.toDouble() ?? 0;
+    }
+    return total;
+  }
+  double get tripOli => baseTripOli + kmSejakBase;
+  double get odometer => baseOdo + kmSejakBase;
+  String kmFmt(double v) => v.toStringAsFixed(1).replaceAll('.', ',');
   int get detikKerja {
     if (!kerja || mulaiKerja == null) return 0;
     var d = (nowMs - mulaiKerja!) ~/ 1000 - istirahatTotal;
@@ -388,9 +420,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
 
   static const grupKeluar = {
-    'Konsumsi': ['Makan', 'Snack', 'Minum', 'Kopi', 'Rokok'],
-    'Kendaraan': ['BBM', 'Tambal ban', 'Sparepart', 'Servis', 'Oli'],
-    'Operasional': ['Parkir', 'Kuota', 'Tol'],
+    'Konsumsi': ['Makan', 'Snack', 'Minum', 'Kopi', 'Rokok', 'Obat'],
+    'Kendaraan': ['BBM', 'Isi angin', 'Tambal ban', 'Cuci motor', 'Sparepart', 'Servis', 'Oli'],
+    'Operasional': ['Parkir', 'Kuota', 'Pulsa', 'Perlengkapan'],
     'Lainnya': ['Lainnya'],
   };
   IconData ikonKeluar(String k) => switch (k) {
@@ -398,9 +430,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         'Makan' || 'Snack' => Icons.restaurant_outlined,
         'Minum' || 'Kopi' => Icons.coffee_outlined,
         'Rokok' => Icons.smoking_rooms_outlined,
+        'Obat' => Icons.medication_outlined,
         'Parkir' => Icons.local_parking_outlined,
         'Kuota' => Icons.wifi_outlined,
-        'Tol' => Icons.toll_outlined,
+        'Pulsa' => Icons.phone_android_outlined,
+        'Perlengkapan' => Icons.backpack_outlined,
+        'Isi angin' => Icons.air_outlined,
+        'Cuci motor' => Icons.local_car_wash_outlined,
         'Tambal ban' || 'Sparepart' || 'Servis' || 'Oli' => Icons.build_outlined,
         _ => Icons.more_horiz,
       };
@@ -421,8 +457,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     // Sering dipakai: dari history, kalau belum ada pakai bawaan.
     final hitungKat = <String, int>{};
     for (final e in pengeluaran) {
-      final k = (e['kategori'] ?? '').toString();
-      if (k.isNotEmpty) hitungKat[k] = (hitungKat[k] ?? 0) + 1;
+      var k = (e['kategori'] ?? '').toString();
+      if (k == 'Bensin') k = 'BBM';
+      if (k.isNotEmpty && k != 'Lainnya') hitungKat[k] = (hitungKat[k] ?? 0) + 1;
     }
     final sering = hitungKat.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
@@ -447,16 +484,36 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       simpan();
       return true;
     }
-    showDialog(
+    showModalBottomSheet(
       context: context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => AlertDialog(
-        title: const Text('Catat pengeluaran'),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF232A33),
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(26))),
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setD) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.94),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const SizedBox(height: 10),
+            Container(width: 42, height: 5,
+                decoration: BoxDecoration(color: Colors.white24,
+                    borderRadius: BorderRadius.circular(3))),
+            Padding(padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
+              child: Row(children: [
+                const Expanded(child: Text('Catat pengeluaran',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900))),
+                IconButton(onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close, color: Colors.white54)),
+              ])),
+            Flexible(child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: nominalC, autofocus: true,
               keyboardType: TextInputType.number,
               onChanged: (_) => setD(() {}),
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
-              decoration: dekorInput('Nominal', ikon: Icons.payments_outlined, awalan: 'Rp ')),
+              decoration: dekorInput('Nominal', ikon: Icons.payments_outlined, awalan: 'Rp ').copyWith(labelText: null, hintText: 'Nominal')),
           const SizedBox(height: 8),
           Align(alignment: Alignment.centerLeft, child: Wrap(spacing: 7, runSpacing: 7, children: [
             for (final n in [5000, 10000, 15000, 20000, 35000, 50000])
@@ -539,8 +596,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           else
             TextField(controller: catatanC,
                 decoration: dekorInput('Catatan (boleh kosong)', ikon: Icons.edit_note_outlined)),
-        ])),
-        actions: [
+              ]))),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+              child: Row(children: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
           TextButton(
             onPressed: () {
@@ -559,7 +617,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             },
             child: const Text('Simpan'),
           ),
-        ],
+              ])),
+          ]),
+        ),
       )),
     );
   }
@@ -568,14 +628,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         'aplikasi': 'RadarOjol', 'versi': 1,
         'dibuat': DateTime.now().toIso8601String(),
         'orders': orders, 'trips': trips, 'titik': titik,
-        'pengeluaran': pengeluaran, 'target': target, 'namaDriver': namaDriver, 'fotoProfil': fotoProfil,
+        'pengeluaran': pengeluaran, 'geser': geser, 'maintenance': maintenance,
+        'target': target, 'namaDriver': namaDriver, 'fotoProfil': fotoProfil,
       });
 
   Future<void> backupData() async {
     final isi = isiBackup();
+    final n = DateTime.now();
+    final nama = 'radarojol-backup-${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}.json';
     try {
       await const MethodChannel('radar_ojol/reader')
-          .invokeMethod('bagikanBackup', {'isi': isi, 'nama': 'radarojol-backup.json'});
+          .invokeMethod('bagikanBackup', {'isi': isi, 'nama': nama});
+      setState(() => terakhirBackup = n.toIso8601String());
+      simpan();
     } catch (_) {
       await Clipboard.setData(ClipboardData(text: isi));
       pesan('Backup kesalin bro, tempel ke Drive atau WhatsApp buat disimpan');
@@ -589,11 +654,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         pesan('File itu bukan backup RadarOjol bro');
         return;
       }
+      final jmlOrder = (d['orders'] as List).length;
+      final jmlKeluar = d['pengeluaran'] is List ? (d['pengeluaran'] as List).length : 0;
+      final dibuat = (d['dibuat'] ?? '').toString();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Restore backup ini?'),
+          content: Text('Isinya $jmlOrder orderan dan $jmlKeluar pengeluaran'
+              '${dibuat.length >= 16 ? ', dibuat ${dibuat.substring(0, 10)} ${dibuat.substring(11, 16)}' : ''}.\n\nData sekarang diganti isi file ini bro.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restore')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
       setState(() {
         orders = d['orders'] ?? [];
         trips = d['trips'] ?? [];
         titik = d['titik'] ?? [];
         pengeluaran = d['pengeluaran'] ?? [];
+        geser = d['geser'] ?? [];
+        maintenance = Map<String, dynamic>.from(d['maintenance'] ?? {});
         target = d['target'] ?? target;
         namaDriver = d['namaDriver'] ?? namaDriver;
         fotoProfil = d['fotoProfil'] ?? fotoProfil;
@@ -732,6 +815,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
     if (nama == null || nama.isEmpty) return;
     setState(() {
+      if (standbyLat != null) {
+        final jarak = Geolocator.distanceBetween(standbyLat!, standbyLng!,
+            pos.latitude, pos.longitude) / 1000 * 1.3;
+        if (jarak > 0.15) {
+          geser.add({'tgl': DateTime.now().toIso8601String(), 'km': jarak,
+              'dari': standbyNama, 'ke': nama});
+        }
+      }
       standbyNama = nama;
       standbyLat = pos.latitude;
       standbyLng = pos.longitude;
@@ -993,7 +1084,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           if (nomorAmbil(t) == 1 && t['standbyLat'] != null) {
             t['kosong'] = Geolocator.distanceBetween(
                     (t['standbyLat'] as num).toDouble(), (t['standbyLng'] as num).toDouble(),
-                    pos.latitude, pos.longitude) / 1000;
+                    pos.latitude, pos.longitude) / 1000 * 1.3;
           }
           if (t['lastLat'] != null) {
             t['kmJalan'] = (t['kmJalan'] as num).toDouble() +
@@ -1592,6 +1683,37 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   backgroundColor: Colors.white10, color: ungu)),
         ])),
         const SizedBox(height: 12),
+        kartu(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Kilometer hari ini',
+              style: TextStyle(color: Colors.white60, fontSize: 13)),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Km argo', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              Text(kmFmt(kmHariIni), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+            ])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Km non-argo', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              Text(kmFmt(kmNonArgoHariIni), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+            ])),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Total', style: TextStyle(color: Colors.white54, fontSize: 12)),
+              Text(kmFmt(kmTotalHariIni), style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17)),
+            ])),
+          ]),
+          const SizedBox(height: 10),
+          ClipRRect(borderRadius: BorderRadius.circular(6),
+            child: Row(children: [
+              Expanded(flex: kmTotalHariIni <= 0 ? 1 : (kmHariIni / kmTotalHariIni * 100).round().clamp(1, 99),
+                child: Container(height: 8, color: ungu)),
+              Expanded(flex: kmTotalHariIni <= 0 ? 1 : 100 - (kmHariIni / kmTotalHariIni * 100).round().clamp(1, 99),
+                child: Container(height: 8, color: Colors.white24)),
+            ])),
+          const SizedBox(height: 6),
+          Text('Non-argo itu jemput plus geser titik nunggu · Trip oli ${kmFmt(tripOli)} km · Odometer ${odometer.round()}',
+              style: const TextStyle(color: Colors.white54, fontSize: 11.5)),
+        ])),
+        const SizedBox(height: 12),
         if (trips.isNotEmpty) ...[kartu(kartuTrip()), const SizedBox(height: 12)],
         kartu(Column(children: [
           Row(children: [
@@ -1771,8 +1893,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ])),
           const SizedBox(height: 12),
           kartu(Column(children: [
+            _menuAtur(Icons.build_outlined, 'Maintenance',
+                'Trip oli ${kmFmt(tripOli)} km · sisa ${kmFmt(1800 - tripOli)} km lagi',
+                () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => halamanMaintenance()))),
             _menuAtur(Icons.cloud_upload_outlined, 'Backup data',
-                'Simpan file ke Drive / WhatsApp / Files', backupData),
+                terakhirBackup.isEmpty
+                    ? 'Terakhir backup: belum pernah'
+                    : 'Terakhir backup: ${terakhirBackup.substring(0, 10)} ${terakhirBackup.substring(11, 16)}',
+                backupData),
             _menuAtur(Icons.cloud_download_outlined, 'Restore data',
                 'Pilih file backup', restoreData),
           ])),
@@ -1795,8 +1924,80 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 child: const Text('Nyalain'),
               ),
           ])),
+          const SizedBox(height: 26),
+          const Center(child: Column(children: [
+            Text('Radar Ojol', style: TextStyle(fontWeight: FontWeight.w900, color: Colors.white70)),
+            SizedBox(height: 2),
+            Text('Dari Driver - Untuk Driver',
+                style: TextStyle(color: Colors.white38, fontSize: 12)),
+            SizedBox(height: 2),
+            Text('© 2026–2027 HarDev',
+                style: TextStyle(color: Colors.white38, fontSize: 12)),
+          ])),
         ],
       ));
+
+  static const itemMaintenance = [
+    ('Oli mesin', 1800), ('Oli gardan', 8000), ('Busi', 8000),
+    ('Filter udara', 12000), ('Kampas rem', 10000), ('Ban', 15000),
+  ];
+
+  Widget halamanMaintenance() {
+    final sisaOli = 1800 - tripOli;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Maintenance')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 14, 16, 18), children: [
+        kartu(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('Trip oli ${kmFmt(tripOli)} dari 1.800 km',
+              style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16)),
+          const SizedBox(height: 10),
+          ClipRRect(borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                  value: (tripOli / 1800).clamp(0.0, 1.0), minHeight: 8,
+                  backgroundColor: Colors.white10, color: ungu)),
+          const SizedBox(height: 8),
+          Text('Sisa ${kmFmt(sisaOli)} km lagi · Odometer ${odometer.round()}',
+              style: const TextStyle(color: Colors.white54, fontSize: 12.5)),
+        ])),
+        const SizedBox(height: 12),
+        kartu(Column(children: [
+          for (final item in itemMaintenance)
+            _menuAtur(Icons.build_outlined, item.$1,
+                'Sisa ${kmFmt(item.$2 - (odometer - ((maintenance[item.$1] as num?)?.toDouble() ?? baseOdo)))} km lagi',
+                () => menuItemMaintenance(item.$1)),
+          _menuAtur(Icons.battery_charging_full_outlined, 'Aki',
+              maintenance.containsKey('Aki') ? 'Sudah dicatat' : 'Belum dicatat, cek dulu ya',
+              () => menuItemMaintenance('Aki')),
+        ])),
+        const SizedBox(height: 12),
+        const Text('Nggak wajib diisi semua bro. Yang belum tahu biarin aja, catat pas beneran diganti.',
+            style: TextStyle(color: Colors.white54, fontSize: 12.5)),
+      ]),
+    );
+  }
+
+  void menuItemMaintenance(String nama) {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        ListTile(
+          leading: const Icon(Icons.check_circle_outline, color: ungu),
+          title: Text('$nama baru diganti hari ini'),
+          onTap: () {
+            Navigator.pop(ctx);
+            setState(() => maintenance[nama] = odometer);
+            simpan();
+            pesan('Tercatat bro, hitungan $nama mulai lagi dari odometer sekarang');
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.help_outline, color: ungu),
+          title: const Text('Belum tahu, biarin aja'),
+          onTap: () => Navigator.pop(ctx),
+        ),
+      ])),
+    );
+  }
 
   Widget _menuAtur(IconData ikon, String judul, String sub, VoidCallback onTap) =>
       ListTile(
